@@ -100,6 +100,7 @@ FULL OUTER JOIN (SELECT * FROM product WHERE country = 'VN') vn ON vn.model_id =
 DROP VIEW IF EXISTS worth_buying;
 
 -- 사기 좋은: 실행 시점 환율로 환산한 베트남 판매가가 한국 판매가보다 10% 이상 싼 제품.
+-- 한국 가격이 베트남 환산 가격의 10배를 넘는 제품은 같은 제품일 리 없어 데이터 오류로 보고 뺀다.
 -- grade 는 싼 비율이 10% 마다 하나씩 올라가고 50% 이상은 5다.
 CREATE VIEW worth_buying AS
 SELECT
@@ -119,8 +120,27 @@ SELECT
 FROM (
     SELECT *, ROUND((kr_price - vn_price_krw) / kr_price * 100, 1) AS cheaper_pct
     FROM price_comparison
-    WHERE in_kr AND in_vn AND (kr_price - vn_price_krw) / kr_price * 100 >= 10
+    WHERE in_kr AND in_vn AND (kr_price - vn_price_krw) / kr_price * 100 >= 10 AND vn_price_krw * 10 >= kr_price
 );
+
+DROP VIEW IF EXISTS korea_absent;
+
+-- 한국에 없는 제품: 베트남에서 살 수 있지만 한국 사이트에는 없는 제품. 가격을 비교할 수 없어 등급이 없다.
+CREATE VIEW korea_absent AS
+SELECT
+    model_id,
+    super_model_id,
+    brand,
+    vn_name,
+    vn_price,
+    vn_price_krw,
+    vn_price_before_discount,
+    vn_discount_amount,
+    vn_discount_pct,
+    vn_availability,
+    vn_url
+FROM price_comparison
+WHERE in_vn AND NOT in_kr AND vn_availability <> 'Unavailable';
 """
 
 

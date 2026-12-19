@@ -378,7 +378,7 @@ class StoreTest(unittest.TestCase):
 
     def test_worth_buying_grade_steps_up_every_10_percent(self):
         # 한국 1,000원일 때 베트남 가격 8,500동은 15% 싸고, 8,000동은 정확히 20% 싸다.
-        vn_prices = [("g1", 8500.0), ("g2", 8000.0), ("g3", 6500.0), ("g4", 5500.0), ("g5", 4500.0), ("g5_more", 100.0)]
+        vn_prices = [("g1", 8500.0), ("g2", 8000.0), ("g3", 6500.0), ("g4", 5500.0), ("g5", 4500.0), ("g5_more", 4000.0)]
         rows = [product("KR", model_id, 1000.0) for model_id, _ in vn_prices]
         rows += [product("VN", model_id, vn_price) for model_id, vn_price in vn_prices]
 
@@ -386,7 +386,36 @@ class StoreTest(unittest.TestCase):
 
         with sqlite3.connect(self.db_path) as conn:
             grades = conn.execute("SELECT model_id, cheaper_pct, grade FROM worth_buying ORDER BY model_id").fetchall()
-        self.assertEqual(grades, [("g1", 15.0, 1), ("g2", 20.0, 2), ("g3", 35.0, 3), ("g4", 45.0, 4), ("g5", 55.0, 5), ("g5_more", 99.0, 5)])
+        self.assertEqual(grades, [("g1", 15.0, 1), ("g2", 20.0, 2), ("g3", 35.0, 3), ("g4", 45.0, 4), ("g5", 55.0, 5), ("g5_more", 60.0, 5)])
+
+    def test_worth_buying_drops_items_whose_korean_price_is_over_ten_times_the_vietnamese_price(self):
+        # 6,000동짜리는 정상(40% 싼)이고, 1,000동짜리는 정확히 10배(경계), 900동짜리는 11.1배라 데이터 오류로 본다.
+        vn_prices = [("normal", 6000.0), ("boundary", 1000.0), ("too_good", 900.0)]
+        rows = [product("KR", model_id, 1000.0) for model_id, _ in vn_prices]
+        rows += [product("VN", model_id, vn_price) for model_id, vn_price in vn_prices]
+
+        scrape.store(self.db_path, rows, self.RATES)
+
+        with sqlite3.connect(self.db_path) as conn:
+            listed = [row[0] for row in conn.execute("SELECT model_id FROM worth_buying ORDER BY model_id")]
+        self.assertEqual(listed, ["boundary", "normal"])
+
+    def test_korea_absent_lists_buyable_items_missing_in_korea(self):
+        rows = [
+            product("VN", "available", 5000.0),
+            product("VN", "partial", 5000.0),
+            product("VN", "unavailable", 5000.0),
+            product("VN", "in_korea_too", 5000.0),
+            product("KR", "in_korea_too", 900.0),
+        ]
+        rows[1]["availability"] = "Partially Available"
+        rows[2]["availability"] = "Unavailable"
+
+        scrape.store(self.db_path, rows, self.RATES)
+
+        with sqlite3.connect(self.db_path) as conn:
+            listed = conn.execute("SELECT model_id, vn_price, vn_price_krw, vn_availability FROM korea_absent ORDER BY model_id").fetchall()
+        self.assertEqual(listed, [("available", 5000.0, 500.0, "Available"), ("partial", 5000.0, 500.0, "Partially Available")])
 
     def test_comparison_view_joins_countries_by_model_id(self):
         scrape.store(self.db_path, self.ROWS, self.RATES)

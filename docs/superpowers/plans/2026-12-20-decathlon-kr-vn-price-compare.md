@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**상태:** Task 1~11은 2026-12-20에 실행을 마쳤다. Task 6~11은 plan 작성 뒤 인라인(Native)으로 실행했다. 이 저장소는 Task 8 때 git 저장소로 만들었고 첫 커밋은 `7e61b76`이다. Task 8 이전 Task에는 commit 단계가 없고, Task 1~7의 파일 경로는 Task 8 이후 기준으로 적었다.
+**상태:** Task 1~13은 2026-12-20에 실행을 마쳤다. Task 6~13은 plan 작성 뒤 인라인(Native)으로 실행했다. 이 저장소는 Task 8 때 git 저장소로 만들었고 첫 커밋은 `7e61b76`이다. Task 8 이전 Task에는 commit 단계가 없고, Task 1~7의 파일 경로는 Task 8 이후 기준으로 적었다.
 
 **Goal:** 데카트론 한국·베트남 두 사이트의 전체 상품을 실제 Chrome으로 수집해 SQLite에 저장하고, 같은 제품의 두 국가 금액을 나란히 조회하며, 실행 시점 환율로 환산해 한국보다 10% 이상 싼 제품을 가려낸다.
 
@@ -27,11 +27,15 @@
 - [Task 9: 환율 조회와 사기 좋은 판정](#task-9-환율-조회와-사기-좋은-판정)
 - [Task 10: 사기 좋은 등급](#task-10-사기-좋은-등급)
 - [Task 11: 프로젝트 이름 변경](#task-11-프로젝트-이름-변경)
+- [Task 12: 이상치 걸러내기](#task-12-이상치-걸러내기)
+- [Task 13: 한국에 없는 제품 목록](#task-13-한국에-없는-제품-목록)
 
 ## Global Constraints
 
 - 금액은 각 사이트 현지 통화 그대로 저장하고 환산은 view에서만 한다. 환율은 매 실행마다 그 시점 값을 조회한다(고정 금지).
 - "사기 좋은"은 원화로 환산한 베트남 판매가가 한국 판매가보다 10% 이상 싼 것이다. 등급은 싼 비율이 10%마다 1씩 올라 50% 이상이 5다.
+- 한국 가격이 베트남 환산 가격의 10배를 넘는 제품은 데이터 오류로 보고 사기 좋은 목록에서 뺀다.
+- 한국에 없는 제품은 베트남에서 살 수 있는 것만 `korea_absent` view에 넣는다. 등급은 없다.
 - `discount_amount`는 `price_before_discount - price`다. 할인이 없으면 0이다.
 - 검색 키와 index 이름은 코드에 넣지 않고 페이지에서 실행 시점에 읽는다.
 - 쇼핑몰 요청은 실제 Chrome 안에서만 보낸다. 프록시 순환이나 CAPTCHA 우회는 넣지 않는다. 환율 공개 JSON API는 urllib로 부른다.
@@ -285,3 +289,38 @@ with self.assertRaisesRegex(RuntimeError, "브랜드"):
 - [x] **Step 2: 이름 변경** - `git mv`로 패키지 폴더를 옮기고 import·설정·문서의 이름을 바꾼 뒤 `uv sync`로 `uv.lock`을 갱신한다.
 - [x] **Step 3: 리팩터링 후 테스트** - Run: `uv run pytest`. Expected: `30 passed`
 - [x] **Step 4: 옛 이름 잔재 확인** - 코드와 설정에서 `shopping.decathlon`, `src/shopping`이 더 없어야 한다.
+
+### Task 12: 이상치 걸러내기
+
+"여성 운동화 RR70"의 한국 가격이 5,100,000원으로 올라가 99% 싼 5등급 1위에 있었다. 두 사이트에 모두 있는 4,146개의 "한국 가격 ÷ 베트남 원화 환산 가격"을 보면 최대가 123.6배(RR70)이고 다음이 5.1배라, 10배를 선으로 하면 하나만 걸린다.
+
+**Files:**
+
+- Modify: `src/duoc_hoi/decathlon/scrape.py` (`SCHEMA`의 `worth_buying`)
+- Test: `tests/test_decathlon_scrape.py`
+
+**Interfaces:**
+
+- Changes: `worth_buying`의 조건에 `vn_price_krw * 10 >= kr_price`가 추가된다. 걸러낸 제품은 `price_comparison`에 그대로 남는다.
+
+- [x] **Step 1: 실패하는 테스트 작성** - `StoreTest.test_worth_buying_drops_items_whose_korean_price_is_over_ten_times_the_vietnamese_price`. 정확히 10배인 제품은 들어가고 11.1배인 제품은 빠진다. 기존 등급 테스트의 99% 싼 제품은 새 규칙에 걸려 60% 싼 제품으로 바꿨다.
+- [x] **Step 2: 실패 확인** - Expected: 2개 FAILED (11.1배 제품이 목록에 남음, `korea_absent` 없음)
+- [x] **Step 3: 구현하고 통과 확인** - Expected: `32 passed`
+- [x] **Step 4: 기존 DB 반영** - `executescript(SCHEMA)`로 view만 다시 만든다. Expected: 사기 좋은 2,893개에서 2,892개로 줄고 RR70은 없다
+
+### Task 13: 한국에 없는 제품 목록
+
+사용자가 "한국에 없는 제품이 오히려 더 희소성이 있어서 좋다"고 해서 사기 좋은 목록에 함께 두기로 했다.
+
+**Files:**
+
+- Modify: `src/duoc_hoi/decathlon/scrape.py` (`SCHEMA`)
+- Test: `tests/test_decathlon_scrape.py`
+
+**Interfaces:**
+
+- Produces: view `korea_absent`. 열은 `model_id`, `super_model_id`, `brand`, `vn_name`, `vn_price`, `vn_price_krw`, `vn_price_before_discount`, `vn_discount_amount`, `vn_discount_pct`, `vn_availability`, `vn_url`이다.
+
+- [x] **Step 1: 실패하는 테스트 작성** - `StoreTest.test_korea_absent_lists_buyable_items_missing_in_korea`. 베트남 재고가 있거나 일부 있는 제품만 들어가고, 재고가 없는 제품과 한국에도 있는 제품은 빠진다.
+- [x] **Step 2: 구현하고 통과 확인** - Expected: `32 passed`
+- [x] **Step 3: 기존 DB 반영** - Expected: 2,717건 (재고 있음 2,372 + 일부 있음 345)
