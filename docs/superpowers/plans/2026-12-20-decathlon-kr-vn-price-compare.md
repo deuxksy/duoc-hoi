@@ -2,11 +2,11 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**상태:** Task 1~7과 Task 9~10은 2026-12-20에 실행을 마쳤다. Task 6~10은 plan 작성 뒤 인라인(Native)으로 실행했다. Task 8(저장소 구조 정리)은 Step 4(D1 복제)만 남아 있다. `shopping/`은 Task 8 때 git 저장소로 만들었으므로 그 전 Task에는 commit 단계가 없다. Task 1~7의 파일 경로는 Task 8 이후 기준으로 적었다.
+**상태:** Task 1~11은 2026-12-20에 실행을 마쳤다. Task 6~11은 plan 작성 뒤 인라인(Native)으로 실행했다. 이 저장소는 Task 8 때 git 저장소로 만들었고 첫 커밋은 `7e61b76`이다. Task 8 이전 Task에는 commit 단계가 없고, Task 1~7의 파일 경로는 Task 8 이후 기준으로 적었다.
 
 **Goal:** 데카트론 한국·베트남 두 사이트의 전체 상품을 실제 Chrome으로 수집해 SQLite에 저장하고, 같은 제품의 두 국가 금액을 나란히 조회하며, 실행 시점 환율로 환산해 한국보다 10% 이상 싼 제품을 가려낸다.
 
-**Architecture:** `src/shopping/decathlon/scrape.py`가 순수 로직(설정 해석, 조회 분할, 재시도, 저장)을 맡고 `src/shopping/decathlon/fetchers.py`의 `BrowserFetcher`가 실제 Chrome 안에서 요청을 수행한다. 국가별 검색 index를 브랜드별로 나눠 조회하고 `product` 테이블과 `price_comparison` view로 저장·비교한다.
+**Architecture:** `src/duoc_hoi/decathlon/scrape.py`가 순수 로직(설정 해석, 조회 분할, 재시도, 저장)을 맡고 `src/duoc_hoi/decathlon/fetchers.py`의 `BrowserFetcher`가 실제 Chrome 안에서 요청을 수행한다. 국가별 검색 index를 브랜드별로 나눠 조회하고 `product` 테이블과 `price_comparison` view로 저장·비교한다.
 
 **Tech Stack:** Python 3.14, 표준 라이브러리(`sqlite3`, `json`, `unittest`), `playwright>=1.40`(`pyproject.toml`), pytest, uv, Google Chrome.
 
@@ -26,6 +26,7 @@
 - [Task 8: 저장소 구조 정리](#task-8-저장소-구조-정리)
 - [Task 9: 환율 조회와 사기 좋은 판정](#task-9-환율-조회와-사기-좋은-판정)
 - [Task 10: 사기 좋은 등급](#task-10-사기-좋은-등급)
+- [Task 11: 프로젝트 이름 변경](#task-11-프로젝트-이름-변경)
 
 ## Global Constraints
 
@@ -36,7 +37,7 @@
 - 쇼핑몰 요청은 실제 Chrome 안에서만 보낸다. 프록시 순환이나 CAPTCHA 우회는 넣지 않는다. 환율 공개 JSON API는 urllib로 부른다.
 - 사이트마다 홈페이지를 1회만 열고 검색 요청 사이에 `REQUEST_DELAY = (0.7, 1.6)`초를 둔다.
 - 한 번의 query로 `LIMIT = 1000`건까지 가져온다.
-- 실행은 `uv run python -m shopping.decathlon.scrape`다. 테스트는 `uv run pytest`이고 playwright 없이 돌아야 한다.
+- 실행은 `uv run python -m duoc_hoi.decathlon.scrape`다. 테스트는 `uv run pytest`이고 playwright 없이 돌아야 한다.
 
 ## Review Focus
 
@@ -59,7 +60,7 @@ plan 의 테스트가 다루지 않던 입력·실패 모드다. Task 6이 아�
 
 **Files:**
 
-- Create: `src/shopping/decathlon/scrape.py`
+- Create: `src/duoc_hoi/decathlon/scrape.py`
 - Test: `tests/test_decathlon_scrape.py`
 
 **Interfaces:**
@@ -76,7 +77,7 @@ plan 의 테스트가 다루지 않던 입력·실패 모드다. Task 6이 아�
 
 **Files:**
 
-- Modify: `src/shopping/decathlon/scrape.py`
+- Modify: `src/duoc_hoi/decathlon/scrape.py`
 - Test: `tests/test_decathlon_scrape.py`
 
 **Interfaces:**
@@ -94,7 +95,7 @@ plan 의 테스트가 다루지 않던 입력·실패 모드다. Task 6이 아�
 
 **Files:**
 
-- Modify: `src/shopping/decathlon/scrape.py`
+- Modify: `src/duoc_hoi/decathlon/scrape.py`
 - Test: `tests/test_decathlon_scrape.py` (대역 `FakeAlgolia`, `ScriptedFetcher`)
 
 **Interfaces:**
@@ -114,7 +115,7 @@ plan 의 테스트가 다루지 않던 입력·실패 모드다. Task 6이 아�
 
 **Files:**
 
-- Modify: `src/shopping/decathlon/scrape.py`
+- Modify: `src/duoc_hoi/decathlon/scrape.py`
 - Test: `tests/test_decathlon_scrape.py`
 
 **Interfaces:**
@@ -133,8 +134,8 @@ plan 의 테스트가 다루지 않던 입력·실패 모드다. Task 6이 아�
 
 **Files:**
 
-- Create: `src/shopping/decathlon/fetchers.py`
-- Modify: `src/shopping/decathlon/scrape.py` (`main`)
+- Create: `src/duoc_hoi/decathlon/fetchers.py`
+- Modify: `src/duoc_hoi/decathlon/scrape.py` (`main`)
 - Generated: `data/decathlon.sqlite`
 
 **Interfaces:**
@@ -144,7 +145,7 @@ plan 의 테스트가 다루지 않던 입력·실패 모드다. Task 6이 아�
 
 - [x] **Step 1: `BrowserFetcher` 구현** - `chromium.launch(channel="chrome")`로 실행한다. probe context에서 읽은 UA의 `HeadlessChrome`만 `Chrome`으로 바꿔 context를 만든다. `page.route("**/*")`는 `is_allowed`(문서 요청 또는 `.algolia.net` 호스트)만 통과시킨다. 검색은 페이지 안의 `fetch`로 보내고 실패하면 `status 0`을 돌려준다. `html`은 200 외이거나 `cf-mitigated: challenge`면 `RuntimeError`다.
 - [x] **Step 2: `main` 구현** - `fetchers`는 `main` 안에서 import해 테스트가 playwright에 의존하지 않게 한다. `report`는 재시도 사유와 `fetcher.diagnostics()`를 stderr에 적는다. 두 사이트 수집이 끝난 뒤 `store`한다.
-- [x] **Step 3: 전체 실행** - Run: `uv run python -m shopping.decathlon.scrape`. Expected: 종료 코드 0, `KR 5337개, VN 7315개, 양쪽에 모두 있는 제품 4146개` (2026-12-20 02:39 기준이며 상품 수는 달라질 수 있다)
+- [x] **Step 3: 전체 실행** - Run: `uv run python -m duoc_hoi.decathlon.scrape`. Expected: 종료 코드 0, `KR 5337개, VN 7315개, 양쪽에 모두 있는 제품 4146개` (2026-12-20 02:39 기준이며 상품 수는 달라질 수 있다)
 - [x] **Step 4: DB 검증** - Run: `SELECT SUM(in_kr AND in_vn), SUM(in_kr AND NOT in_vn), SUM(in_vn AND NOT in_kr) FROM price_comparison`. Expected: `4146, 1191, 3169`. `discount_amount != price_before_discount - price`인 행은 0건이다.
 - [x] **Step 5: 테스트 전체 통과 확인** - Expected: `Ran 19 tests`, `OK`
 
@@ -152,7 +153,7 @@ plan 의 테스트가 다루지 않던 입력·실패 모드다. Task 6이 아�
 
 **Files:**
 
-- Modify: `src/shopping/decathlon/scrape.py`
+- Modify: `src/duoc_hoi/decathlon/scrape.py`
 - Test: `tests/test_decathlon_scrape.py`
 
 **Interfaces:**
@@ -190,7 +191,7 @@ with self.assertRaisesRegex(RuntimeError, "브랜드"):
 
 **Files:**
 
-- Modify: `src/shopping/decathlon/scrape.py` (`collect`)
+- Modify: `src/duoc_hoi/decathlon/scrape.py` (`collect`)
 - Test: `tests/test_decathlon_scrape.py` (`FakeAlgolia`, `CollectTest`)
 
 **Interfaces:**
@@ -210,21 +211,21 @@ with self.assertRaisesRegex(RuntimeError, "브랜드"):
 
 **Files:**
 
-- Move: `decathlon/scrape.py`, `decathlon/fetchers.py` -> `src/shopping/decathlon/`
+- Move: `decathlon/scrape.py`, `decathlon/fetchers.py` -> `src/duoc_hoi/decathlon/`
 - Move: `decathlon/test_scrape.py` -> `tests/test_decathlon_scrape.py`
 - Move: `decathlon/decathlon.sqlite` -> `data/decathlon.sqlite`
-- Create: `pyproject.toml`, `uv.lock`, `.python-version`, `src/shopping/__init__.py`, `src/shopping/decathlon/__init__.py`, `.gitignore`
+- Create: `pyproject.toml`, `uv.lock`, `.python-version`, `src/duoc_hoi/__init__.py`, `src/duoc_hoi/decathlon/__init__.py`, `.gitignore`
 
 **Interfaces:**
 
-- Changes: 테스트는 `from shopping.decathlon import scrape`로 가져온다. `main`은 `from .fetchers import BrowserFetcher`로 가져온다.
+- Changes: 테스트는 `from duoc_hoi.decathlon import scrape`로 가져온다. `main`은 `from .fetchers import BrowserFetcher`로 가져온다.
 - Changes: `DB_PATH`는 프로젝트 루트의 `data/decathlon.sqlite`다. PEP 723 인라인 의존성 선언은 `pyproject.toml`로 옮겼다.
 - Decision: DB 파일은 git이 추적하지 않는다. 클라우드 사본은 `dev:sqlite-d1-sync` 스킬로 D1 `shopping-db`에 통째 복제한다(사용자가 R2 대신 D1을 택했다). 선택·메모 테이블이 생기면 소스 테이블만 동기화하도록 바꾼다(미설계).
 
 - [x] **Step 1: 파일 이동과 import 변경** - 위 경로로 옮기고 import와 `DB_PATH`를 고친다.
 - [x] **Step 2: 테스트** - Run: `uv run pytest`. Expected: `25 passed`
-- [x] **Step 3: 실제 실행** - Run: `uv run python -m shopping.decathlon.scrape`. Expected: 종료 코드 0, `DB: /Users/crong/git/shopping/data/decathlon.sqlite`
-- [ ] **Step 4: D1 복제** - D1 DB `shopping-db`는 `wrangler d1 create shopping-db`로 만들고 설정은 git 밖의 `~/.config/shopping/d1-sync.toml`에 둔다. Run: `dev:sqlite-d1-sync` 스킬의 `sqlite_d1_sync.py --config ~/.config/shopping/d1-sync.toml --direction local-to-d1`. Expected: 테이블별 건수를 확인하고 `yes`를 입력한 뒤 `Verified: D1 shopping-db`
+- [x] **Step 3: 실제 실행** - Run: `uv run python -m duoc_hoi.decathlon.scrape`. Expected: 종료 코드 0, `DB: /Users/crong/git/shopping/data/decathlon.sqlite`
+- [x] **Step 4: D1 복제** - D1 DB `shopping-db`는 `wrangler d1 create shopping-db`로 만들고 설정은 git 밖의 `~/.config/shopping/d1-sync.toml`에 둔다. Run: `dev:sqlite-d1-sync` 스킬의 `sqlite_d1_sync.py --config ~/.config/shopping/d1-sync.toml --direction local-to-d1`. Expected: 테이블별 건수를 확인하고 `yes`를 입력한 뒤 `Verified: D1 shopping-db`. 2026-12-20 결과: `fx_rate` 1행, `product` 12,651행 복제, D1 조회로 건수·환율·등급 분포가 로컬과 같음을 확인
 
 ### Task 9: 환율 조회와 사기 좋은 판정
 
@@ -232,7 +233,7 @@ with self.assertRaisesRegex(RuntimeError, "브랜드"):
 
 **Files:**
 
-- Modify: `src/shopping/decathlon/scrape.py`, `src/shopping/decathlon/fetchers.py`
+- Modify: `src/duoc_hoi/decathlon/scrape.py`, `src/duoc_hoi/decathlon/fetchers.py`
 - Test: `tests/test_decathlon_scrape.py`
 
 **Interfaces:**
@@ -246,7 +247,7 @@ with self.assertRaisesRegex(RuntimeError, "브랜드"):
 - [x] **Step 2: 실패 확인** - Expected: `store() takes 2 positional arguments but 3 were given` 5개, `parse_rates` 없음 2개
 - [x] **Step 3: 구현하고 통과 확인** - Expected: `29 passed`
 - [x] **Step 4: fetch timeout 검증** - 응답하지 않는 로컬 서버에 `timeout_ms=1000`으로 `post_json`을 부른다. Expected: `status=0`, 약 1초, `TimeoutError: signal timed out`
-- [x] **Step 5: 실제 실행** - Run: `uv run python -m shopping.decathlon.scrape`. Expected: 종료 코드 0, 요약 줄에 `사기 좋은 제품(한국보다 10% 이상 싼 것) N개, 1 USD = … KRW = … VND`. 2026-12-20 04:05 결과: 한국 5,337 / 베트남 7,314 / 양쪽 모두 4,146 / 사기 좋은 2,893개, 1 USD = 1,343.96 KRW = 26,026.4 VND, 192초, 재시도 0회
+- [x] **Step 5: 실제 실행** - Run: `uv run python -m duoc_hoi.decathlon.scrape`. Expected: 종료 코드 0, 요약 줄에 `사기 좋은 제품(한국보다 10% 이상 싼 것) N개, 1 USD = … KRW = … VND`. 2026-12-20 04:05 결과: 한국 5,337 / 베트남 7,314 / 양쪽 모두 4,146 / 사기 좋은 2,893개, 1 USD = 1,343.96 KRW = 26,026.4 VND, 192초, 재시도 0회
 
 ### Task 10: 사기 좋은 등급
 
@@ -254,7 +255,7 @@ with self.assertRaisesRegex(RuntimeError, "브랜드"):
 
 **Files:**
 
-- Modify: `src/shopping/decathlon/scrape.py` (`SCHEMA`의 `worth_buying`)
+- Modify: `src/duoc_hoi/decathlon/scrape.py` (`SCHEMA`의 `worth_buying`)
 - Test: `tests/test_decathlon_scrape.py`
 
 **Interfaces:**
@@ -265,3 +266,22 @@ with self.assertRaisesRegex(RuntimeError, "브랜드"):
 - [x] **Step 2: 실패 확인** - Expected: `sqlite3.OperationalError: no such column: grade`
 - [x] **Step 3: 구현하고 통과 확인** - Expected: `30 passed`
 - [x] **Step 4: 기존 DB 반영** - `executescript(SCHEMA)`로 view만 다시 만든다. 데이터는 그대로다. Expected: 등급별로 653 / 760 / 727 / 483 / 270건, 합계 2,893
+
+### Task 11: 프로젝트 이름 변경
+
+사용자가 `shopping`이라는 이름이 애매하다고 지적했다. 최종 목적이 "인터넷으로 조회가 가능한 이런저런 것들을 크롤링하는 것"이라 이름에 `shopping`이나 `vietnam`을 넣지 않기로 했다. 베트남어 "được hời"(이득 보고 사다, 사기 좋다)에서 따와 성조를 뺀 `duoc-hoi`로 정했고, 설명에는 성조 포함의 `được hời`를 적는다.
+
+**Files:**
+
+- Move: `src/shopping/` -> `src/duoc_hoi/` (`git mv`)
+- Modify: `pyproject.toml`, `uv.lock`, `tests/test_decathlon_scrape.py`, `src/duoc_hoi/__init__.py`, `src/duoc_hoi/decathlon/scrape.py`
+- 범위 밖: 폴더 이름 `~/git/shopping`, D1 DB 이름 `shopping-db`, 설정 폴더 `~/.config/shopping/`
+
+**Interfaces:**
+
+- Changes: 패키지 이름이 `shopping`에서 `duoc_hoi`로 바뀐다. 테스트는 `from duoc_hoi.decathlon import scrape`, 실행은 `uv run python -m duoc_hoi.decathlon.scrape`이다.
+
+- [x] **Step 1: 리팩터링 전 테스트** - Run: `uv run pytest`. Expected: `30 passed`
+- [x] **Step 2: 이름 변경** - `git mv`로 패키지 폴더를 옮기고 import·설정·문서의 이름을 바꾼 뒤 `uv sync`로 `uv.lock`을 갱신한다.
+- [x] **Step 3: 리팩터링 후 테스트** - Run: `uv run pytest`. Expected: `30 passed`
+- [x] **Step 4: 옛 이름 잔재 확인** - 코드와 설정에서 `shopping.decathlon`, `src/shopping`이 더 없어야 한다.

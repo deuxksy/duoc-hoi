@@ -1,4 +1,4 @@
-"""데카트론 전체 상품(한국/베트남)을 SQLite에 저장하고 국가 간 비교 view를 만든다. 실행: uv run python -m shopping.decathlon.scrape"""
+"""데카트론 전체 상품(한국/베트남)을 SQLite에 저장하고 국가 간 비교 view를 만든다. 실행: uv run python -m duoc_hoi.decathlon.scrape"""
 
 import json
 import random

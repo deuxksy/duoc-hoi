@@ -7,7 +7,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from shopping.decathlon import scrape
+from duoc_hoi.decathlon import scrape
 
 URL = "https://www.decathlon.co.kr/"
 
