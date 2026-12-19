@@ -10,3 +10,4 @@ __pycache__/
 
 # AI 도구 작업 공간 (ledger, snapshot)
 /.superpowers/
+/.serena/
