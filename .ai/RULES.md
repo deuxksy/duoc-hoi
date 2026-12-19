@@ -1,0 +1,74 @@
+# duoc-hoi Common Rules
+
+모든 AI agent 공통 rule. Vendor 별 rule은 각 root file에 둔다.
+
+- [Commands](#commands)
+- [Architecture](#architecture)
+- [Conventions](#conventions)
+- [Gotchas](#gotchas)
+
+## Commands
+
+| 작업 | Command |
+| :--- | :--- |
+| 도구 설치 | `mise install` — Python 3.14, uv (`mise.toml`) |
+| 의존성 동기화 | `uv sync` |
+| Test 전체 | `uv run pytest` |
+| Test 1개 | `uv run pytest tests/test_decathlon_scrape.py::SearchTest::test_returns_data_on_200` |
+| 이름으로 선택 | `uv run pytest -k PriceRanges` |
+| 전체 수집 | `uv run python -m duoc_hoi.decathlon.scrape` |
+
+Lint·typecheck 도구는 미설정. 도입 시 이 표를 갱신한다.
+
+Test는 1초 미만에 끝난다. 전체 수집은 Google Chrome이 필요하고 약 10분 걸린다. 임의로 실행하지 않고 사용자가 요청할 때만 돌리며, 동작 확인은 unit test로 한다.
+
+## Architecture
+
+인터넷에서 조회한 정보를 수집해 DB로 쌓는 프로젝트다. 첫 주제는 베트남 여행 쇼핑이다. 소스 사이트마다 `src/duoc_hoi/<소스>/` package 하나를 두고, 현재 소스는 데카트론 하나다.
+
+- `src/duoc_hoi/decathlon/scrape.py` — 순수 logic: 검색 설정 해석(`parse_site`), 조회 분할(`collect`), 재시도(`search`), 저장(`store`). `playwright`는 `main()` 안에서만 import한다.
+- `src/duoc_hoi/decathlon/fetchers.py` — `BrowserFetcher`: 실제 Chrome(Playwright `channel="chrome"`)을 한 번 띄워 page를 재사용한다. HTML 문서와 Algolia 호출만 받고, 검색 요청은 열어둔 page 안의 `fetch`로 보낸다.
+- `tests/test_decathlon_scrape.py` — `unittest` class를 pytest로 실행한다. Browser 계층은 test가 없다.
+
+Pipeline: `main` → `fetch_rates`(환율) → `BrowserFetcher.html`(홈페이지) → `parse_site` → `collect`(brand별 `search`) → `to_product` → `store` → view 3개
+
+### 수집
+
+한국(`KR`)과 베트남(`VN`) 사이트는 같은 Next.js platform이고, 목록은 나라별 Algolia 검색 index에서 온다. 검색용 공개 key와 index 이름은 코드에 넣지 않고 홈페이지 HTML의 `__NEXT_DATA__`에서 실행 시점에 읽는다.
+
+- 검색 API는 한 번의 query에 1,000건(`LIMIT`)까지 주고, 그보다 많으면 오류 없이 잘라서 돌려준다. `hits_of`가 `nbHits`와 건수가 다르면 중단한다.
+- 상품마다 brand가 하나라는 전제로 brand별로 나눠 조회하면 전체를 빠짐없이 겹치지 않게 덮는다. 1,000건이 넘는 brand는 `price_ranges`가 가격 범위로 더 나눈다.
+- Brand가 없거나 둔 상품은 누락·중복을 만든다. Brand 집계 합계가 index 전체 건수와 다르면 조회 전에 중단하고, 수집 뒤 건수가 다르면 중단한다. 조용히 넘기지 않는다.
+- 나라 간 비교의 key는 `model_id`(색상까지 같은 상품)다. `super_model_id`는 색상이 다른 제품군을 묶는다.
+
+### 저장
+
+DB는 `data/decathlon.sqlite`(git 제외)다. Table 2개와 view 3개가 `scrape.py`의 `SCHEMA` 문자열 하나에 정의돼 있고 `store()`가 매 실행 때 다시 만든다. Schema를 바꾸려면 `SCHEMA`만 고친다.
+
+| 이름 | 종류 | 역할 |
+| :--- | :--- | :--- |
+| `product` | table | 나라별 상품 한 행. 기본 키 `(country, model_id)` |
+| `fx_rate` | table | 그 실행의 환율 한 행 (`usd_krw`, `usd_vnd`) |
+| `price_comparison` | view | 한국 행과 베트남 행을 `model_id`로 FULL OUTER JOIN. 베트남 판매가를 원화로 환산한 `vn_price_krw`를 더한다 |
+| `worth_buying` | view | 양쪽에 있고 `vn_price_krw`가 한국 판매가보다 10% 이상 싼 제품. `grade`는 싼 비율 10%마다 1씩 올라 최대 5다 |
+| `korea_absent` | view | 베트남에서 살 수 있지만 한국 사이트에는 없는 제품. 등급은 없다 |
+
+`store()`은 두 사이트 수집이 모두 끝난 뒤에야 불리고, `DELETE`와 `INSERT`를 한 transaction으로 묶는다. 수집이나 저장이 실패하면 기존 데이터가 그대로 남는다.
+
+클라우드 사본은 Cloudflare D1의 `shopping-db`이고, 복제할 때 DB를 통째로 교체한다.
+
+## Conventions
+
+- 금액은 각 사이트 현지 통화 그대로 저장하고 환산은 view에서만 한다. 환율은 매 실행마다 그 시점 값을 조회한다(고정 금지). 가져오지 못하면 수집을 시작하지 않는다.
+- 한국 가격이 베트남 환산 가격의 10배를 넘는 제품은 데이터 오류로 보고 `worth_buying`에서 뺀다.
+- 쇼핑몰 요청은 실제 Chrome 안에서만 보낸다. Proxy 순환, CAPTCHA 우회, header 꾸미기는 넣지 않는다. 환율 공개 JSON API는 `urllib`로 부른다.
+- Test는 network와 browser 없이 통과해야 한다. `scrape.py`는 fetcher를 `html`, `post_json`, `diagnostics` method만 쓰는 duck typing으로 다루고, test는 `FakeAlgolia`(검색 조건을 memory 상품 목록에 적용)과 `ScriptedFetcher`(정해진 응답을 차례로 반환)로 갈아 끼운다. 지연과 재시도 대기는 `pause`, `report` 인자로 주입받아 test에서 건너뛴다.
+- 작업마다 설계(spec)와 구현 계획(plan)을 `docs/superpowers/specs/`, `docs/superpowers/plans/`에 `YYYY-MM-DD-<주제>` 이름으로 남긴다. 수집 설계의 배경과 알려진 문제는 `docs/superpowers/specs/2026-12-20-decathlon-kr-vn-price-compare-design.md`가 Source of Truth다.
+
+## Gotchas
+
+- `data/`는 git에 없고 코드도 만들지 않는다. Fresh clone에서 수집을 돌리면 약 10분을 모두 돈 뒤 `store()`에서 `unable to open database file`로 실패한다. 실행 전에 `mkdir -p data`로 만든다.
+- `SCHEMA`를 바꿔도 기존 DB의 view는 다음 수집 실행 때까지 바뀌지 않는다. View 변경은 `StoreTest`처럼 임시 DB로 검증한다.
+- `fx_rate`에 행이 여러 개여도 view는 오류 없이 첫 행의 환율만 쓴다(2026-12-20 실측). 환율은 항상 한 행만 둔다.
+- 베트남 쪽 1,000건 응답은 드물게 중간에 끊긴다. 검색 요청은 60초 안에 끝나지 않으면 실패로 보고 3·10·30초 뒤 최대 세 번 다시 보낸다. stderr의 `검색 API 재시도`는 정상 동작이다.
+- 저장소 폴더를 옮기거나 이름을 바꾸면 `.venv` 안의 script가 옛 경로를 남겨 `uv run`이 `Failed to spawn`으로 실패한다. `uv sync --reinstall`로 다시 설치한다.
