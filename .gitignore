@@ -1,0 +1,12 @@
+# Python
+__pycache__/
+.venv/
+
+# 테스트
+.pytest_cache/
+
+# DB 는 git 에 넣지 않는다 (Cloudflare R2 연동 예정)
+/data/
+
+# AI 도구 작업 공간 (ledger, snapshot)
+/.superpowers/

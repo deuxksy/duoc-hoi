@@ -1,0 +1,20 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "shopping"
+version = "0.1.0"
+description = "베트남 여행에서 사기 좋은 물건들의 DB 구축"
+requires-python = ">=3.12"
+dependencies = [
+    "playwright>=1.40",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[dependency-groups]
+dev = [
+    "pytest>=8.0.0",
+]
