@@ -1,0 +1,131 @@
+# DB 스키마
+
+- [위치와 갱신](#위치와-갱신)
+- [구조](#구조)
+- [product](#product)
+- [fx_rate](#fx_rate)
+- [price_comparison](#price_comparison)
+- [worth_buying](#worth_buying)
+- [korea_absent](#korea_absent)
+- [계산 규칙](#계산-규칙)
+
+## 위치와 갱신
+
+| 항목 | 값 |
+| :--- | :--- |
+| File | `data/decathlon.sqlite`. git에는 넣지 않는다 |
+| 정의 | `src/duoc_hoi/decathlon/scrape.py`의 `SCHEMA` |
+| 생성 | `store()`. 수집 실행이 두 나라 수집을 모두 마친 뒤에만 불린다 |
+| View | 실행마다 지우고 다시 만든다 |
+| 행 | 실행마다 `product`과 `fx_rate`의 행을 모두 지우고 새로 넣는다. 이전 실행의 data는 남지 않는다 |
+
+## 구조
+
+```mermaid
+graph TD
+  P[product] --> C[price_comparison]
+  F[fx_rate] --> C
+  C --> W[worth_buying]
+  C --> K[korea_absent]
+```
+
+Table은 2개이고 나머지는 view다.
+
+| 이름 | 종류 | 내용 |
+| :--- | :--- | :--- |
+| `product` | table | 나라별 상품 |
+| `fx_rate` | table | 그 실행에서 쓴 환율 |
+| `price_comparison` | view | 같은 제품의 두 나라 가격 |
+| `worth_buying` | view | 베트남에서 10% 이상 싼 제품 |
+| `korea_absent` | view | 한국 사이트에는 없는 제품 |
+
+## product
+
+기본 키는 `(country, model_id)`다.
+
+| Column | Type | 내용 |
+| :--- | :--- | :--- |
+| `captured_at` | TEXT | 수집을 시작한 시각. ISO 8601 (예: `2026-12-20T04:05:16+09:00`) |
+| `country` | TEXT | `KR` 또는 `VN` |
+| `model_id` | TEXT | 데카트론 모델 ID. 나라와 상관없이 같은 제품(색상까지 같음)을 가리킨다. 나라 간 비교의 key다 |
+| `super_model_id` | TEXT | 색상만 다른 제품들을 묶는 제품군 ID |
+| `brand` | TEXT | 브랜드. 대문자 (예: `QUECHUA`) |
+| `name` | TEXT | 현지 언어 상품명. 한국 사이트는 한국어, 베트남 사이트는 영어 |
+| `url` | TEXT | 현지 사이트의 제품 페이지 주소 |
+| `currency` | TEXT | `KRW` 또는 `VND` |
+| `price` | REAL | 판매가. 현지 통화 |
+| `price_before_discount` | REAL | 정가. 할인이 없으면 `price`와 같다 |
+| `discount_amount` | REAL | `price_before_discount - price`. 소수 둘째 자리에서 반올림 |
+| `discount_pct` | REAL | 할인율. 퍼센트 값 (예: `20.1`). 할인이 없으면 `0.0` |
+| `availability` | TEXT | `Available`, `Partially Available`, `Unavailable` 중 하나 |
+
+## fx_rate
+
+행은 항상 한 개다.
+
+| Column | Type | 내용 |
+| :--- | :--- | :--- |
+| `captured_at` | TEXT | 환율을 가져온 실행의 수집 시각. `product.captured_at`과 같은 값 |
+| `usd_krw` | REAL | 1달러당 원화 |
+| `usd_vnd` | REAL | 1달러당 베트남 동 |
+
+## price_comparison
+
+한국 행과 베트남 행을 `model_id`로 합친 view다. 한쪽에만 있는 제품도 한 행으로 남고, 없는 쪽의 값은 NULL이다.
+
+| Column | 내용 |
+| :--- | :--- |
+| `model_id`, `super_model_id`, `brand` | 있는 쪽 행의 값 |
+| `in_kr` | 한국에 있으면 1, 없으면 0 |
+| `in_vn` | 베트남에 있으면 1, 없으면 0 |
+| `kr_name`, `kr_price`, `kr_price_before_discount`, `kr_discount_amount`, `kr_discount_pct`, `kr_currency`, `kr_availability`, `kr_url` | 한국 행의 값. `product` column에 `kr_`를 붙인 것이다 |
+| `vn_name`, `vn_price`, `vn_price_before_discount`, `vn_discount_amount`, `vn_discount_pct`, `vn_currency`, `vn_availability`, `vn_url` | 베트남 행의 값. `product` column에 `vn_`를 붙인 것이다 |
+| `vn_price_krw` | 베트남 판매가를 원화로 환산한 값. [계산 규칙](#계산-규칙) 참조 |
+
+## worth_buying
+
+두 나라에 모두 있고 베트남에서 사면 한국보다 10% 이상 싼 제품이다.
+
+| Column | 내용 |
+| :--- | :--- |
+| `model_id`, `brand` | 제품의 모델 ID와 브랜드 |
+| `kr_name`, `kr_price`, `kr_url` | 한국 상품명, 판매가, 제품 페이지 주소 |
+| `vn_price`, `vn_url` | 베트남 판매가, 제품 페이지 주소 |
+| `vn_price_krw` | 베트남 판매가를 원화로 환산한 값 |
+| `krw_saved` | 베트남에서 살 때 아끼는 원화 |
+| `cheaper_pct` | 베트남에서 살 때 싸지는 비율 |
+| `grade` | 1부터 5까지의 등급. [계산 규칙](#계산-규칙) 참조 |
+| `kr_discount_amount`, `vn_discount_amount` | 각 나라의 할인 금액 |
+
+## korea_absent
+
+베트남에서 살 수 있지만 한국 사이트에는 없는 제품이다. 등급은 없다.
+
+| Column | 내용 |
+| :--- | :--- |
+| `model_id`, `super_model_id`, `brand` | 제품의 모델 ID, 제품군 ID, 브랜드 |
+| `vn_name`, `vn_url` | 베트남 상품명, 제품 페이지 주소 |
+| `vn_price`, `vn_price_krw` | 베트남 판매가, 원화로 환산한 값 |
+| `vn_price_before_discount`, `vn_discount_amount`, `vn_discount_pct` | 베트남 정가, 할인 금액, 할인율 |
+| `vn_availability` | 베트남 재고 상태 |
+
+## 계산 규칙
+
+| 값 | 계산 |
+| :--- | :--- |
+| `vn_price_krw` | `vn_price × usd_krw ÷ usd_vnd` |
+| `cheaper_pct` | `(kr_price - vn_price_krw) ÷ kr_price × 100`. 소수 첫째 자리에서 반올림 |
+| `krw_saved` | `kr_price - vn_price_krw`. 정수로 반올림 |
+
+| `cheaper_pct` | `grade` |
+| :--- | :--- |
+| 10 이상 20 미만 | 1 |
+| 20 이상 30 미만 | 2 |
+| 30 이상 40 미만 | 3 |
+| 40 이상 50 미만 | 4 |
+| 50 이상 | 5 |
+
+포함 조건은 다음과 같다.
+
+- `worth_buying`: `price_comparison` 중 `in_kr`이 1이고 `in_vn`이 1이고 `cheaper_pct`가 10 이상이고 `kr_price`가 `vn_price_krw × 10` 이하인 행
+- `korea_absent`: `price_comparison` 중 `in_vn`이 1이고 `in_kr`이 0이고 `vn_availability`가 `Unavailable`이 아닌 행
