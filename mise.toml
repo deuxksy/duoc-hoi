@@ -5,6 +5,9 @@ uv = "0.12.5"
 [settings]
 lockfile = true
 
+[env]
+_.file = { path = ".env", redact = true }
+
 # 100번대 로컬 시작 준비, 200번대 실행·결과 확인, 300번대 로컬 테스트
 # 400번대 인프라: 400–449 백업·복구, 450–469 리소스·호스트 설정, 470–499 배포·배포 후 검증
 # 900번대 예비
@@ -88,3 +91,25 @@ with closing(sqlite3.connect("file:data/decathlon.sqlite?mode=ro", uri=True)) as
 print(destination)
 PYTHON
 '''
+
+[tasks.410-pull-fx]
+alias = "pull-fx"
+description = "D1 fx_rate 일별 환율 이력을 로컬 SQLite로 병합"
+run = 'uv run --locked --python "$(mise which python)" python -m duoc_hoi.decathlon.sync pull-fx'
+
+[tasks.420-push-catalog]
+alias = "push-catalog"
+description = "로컬 product·catalog·view를 D1에 반영 (fx_rate 이력 보존)"
+run = 'uv run --locked --python "$(mise which python)" python -m duoc_hoi.decathlon.sync push-catalog'
+
+[tasks.470-deploy-web]
+alias = "deploy-web"
+description = "web/ Cloudflare Pages 프로덕션 배포"
+dir = "web"
+run = "wrangler pages deploy public --project-name duoc-hoi --branch main"
+
+[tasks.480-deploy-fx]
+alias = "deploy-fx"
+description = "worker/ 매일 KST 06:00 환율 Cron Worker 배포"
+dir = "worker"
+run = "wrangler deploy"

@@ -313,20 +313,46 @@ class ToProductTest(unittest.TestCase):
 
 
 class ParseRatesTest(unittest.TestCase):
-    def test_extracts_usd_based_krw_and_vnd(self):
-        payload = {"date": "2026-12-19", "rates": {"USD": 1, "KRW": 1343.96, "VND": 26026.4}}
+    def test_extracts_all_positive_numeric_currencies(self):
+        payload = {
+            "date": "2026-12-20",
+            "rates": {
+                "USD": 1,
+                "KRW": 1342.84,
+                "VND": 26020.27,
+                "JPY": 161.71,
+                "BAD": 0,
+                "NEG": -1,
+                "FLAG": True,
+                "TEXT": "12",
+            },
+        }
 
-        self.assertEqual(scrape.parse_rates(payload), {"usd_krw": 1343.96, "usd_vnd": 26026.4})
+        self.assertEqual(
+            scrape.parse_rates(payload),
+            {"USD": 1.0, "KRW": 1342.84, "VND": 26020.27, "JPY": 161.71},
+        )
 
     def test_raises_when_a_rate_is_missing(self):
         with self.assertRaisesRegex(RuntimeError, "환율"):
             scrape.parse_rates({"rates": {"KRW": 1343.96}})
 
+    def test_raises_when_v6_response_reports_error(self):
+        with self.assertRaisesRegex(RuntimeError, "unsupported-code"):
+            scrape.parse_rates({"result": "error", "error-type": "unsupported-code"})
+
+    def test_extracts_v6_conversion_rates_and_builds_url(self):
+        payload = {"result": "success", "conversion_rates": {"USD": 1, "KRW": 1343.25, "VND": 25928.52}}
+        parsed = scrape.parse_rates(payload)
+        self.assertEqual((parsed["KRW"], parsed["VND"]), (1343.25, 25928.52))
+        self.assertEqual(scrape.fx_url(""), scrape.FX_URL)
+        self.assertEqual(scrape.fx_url("my-key"), "https://v6.exchangerate-api.com/v6/my-key/latest/USD")
+
 
 class StoreTest(unittest.TestCase):
     ROWS = [product("KR", "m1", 1000.0), product("KR", "m2", 500.0), product("VN", "m2", 900.0), product("VN", "m3", 700.0)]
     # 1 USD = 1,000 KRW = 10,000 VND, 즉 1 VND = 0.1 KRW
-    RATES = {"captured_at": "2026-12-20T04:00:00+09:00", "usd_krw": 1000.0, "usd_vnd": 10000.0}
+    RATES = {"captured_at": "2026-12-20T04:00:00+09:00", "rates": {"USD": 1.0, "KRW": 1000.0, "VND": 10000.0}}
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -357,7 +383,10 @@ class StoreTest(unittest.TestCase):
         scrape.store(self.db_path, self.ROWS, self.RATES)
 
         with sqlite3.connect(self.db_path) as conn:
-            self.assertEqual(conn.execute("SELECT captured_at, usd_krw, usd_vnd FROM fx_rate").fetchall(), [("2026-12-20T04:00:00+09:00", 1000.0, 10000.0)])
+            self.assertEqual(
+                conn.execute("SELECT rate_date, captured_at, rates_json FROM fx_rate").fetchall(),
+                [("2026-12-20", "2026-12-20T04:00:00+09:00", '{"KRW":1000.0,"USD":1.0,"VND":10000.0}')],
+            )
 
     def test_worth_buying_lists_items_at_least_10_percent_cheaper_in_won(self):
         rows = [
@@ -429,6 +458,120 @@ class StoreTest(unittest.TestCase):
             rows,
             [("m1", 1000.0, 1000.0, None, None), ("m2", 500.0, 500.0, 900.0, 900.0), ("m3", None, None, 700.0, 700.0)],
         )
+
+    def test_catalog_matches_views_and_flags(self):
+        rows = [
+            product("KR", "cheap", 1000.0),
+            product("VN", "cheap", 8000.0),
+            product("KR", "close", 1000.0),
+            product("VN", "close", 9600.0),
+            product("VN", "vn_only", 5000.0),
+            product("VN", "vn_unavail", 5000.0),
+        ]
+        rows[-1]["availability"] = "Unavailable"
+        rows[0]["name"] = "싼 상품"
+        rows[4]["name"] = "베트남 전용"
+
+        scrape.store(self.db_path, rows, self.RATES)
+        rate = self.RATES["rates"]["KRW"] / self.RATES["rates"]["VND"]
+
+        with sqlite3.connect(self.db_path) as conn:
+            expected_all = conn.execute(
+                """
+                SELECT p.model_id, p.brand, p.kr_name, p.kr_price, p.kr_url,
+                       p.vn_name, p.vn_price, p.vn_url,
+                       COALESCE(p.kr_name, p.vn_name),
+                       CASE WHEN p.in_kr AND p.in_vn AND p.kr_price > 0 THEN p.vn_price / p.kr_price END,
+                       k.model_id IS NOT NULL
+                FROM price_comparison p
+                LEFT JOIN korea_absent k ON k.model_id = p.model_id
+                ORDER BY p.model_id
+                """
+            ).fetchall()
+            actual_all = conn.execute(
+                """
+                SELECT model_id, brand, kr_name, kr_price, kr_url,
+                       vn_name, vn_price, vn_url,
+                       display_name, vn_kr_ratio, is_korea_absent
+                FROM catalog
+                ORDER BY model_id
+                """
+            ).fetchall()
+            deals = [
+                r[0]
+                for r in conn.execute(
+                    "SELECT model_id FROM catalog WHERE vn_kr_ratio IS NOT NULL AND vn_kr_ratio >= ? AND vn_kr_ratio <= ? ORDER BY model_id",
+                    (0.1 / rate, 0.9 / rate),
+                )
+            ]
+            vietnam = [r[0] for r in conn.execute("SELECT model_id FROM catalog WHERE is_korea_absent = 1 ORDER BY model_id")]
+            view_deals = [r[0] for r in conn.execute("SELECT model_id FROM worth_buying ORDER BY model_id")]
+            view_vietnam = [r[0] for r in conn.execute("SELECT model_id FROM korea_absent ORDER BY model_id")]
+
+        self.assertEqual(actual_all, expected_all)
+        self.assertEqual(deals, view_deals)
+        self.assertEqual(vietnam, view_vietnam)
+
+    def test_catalog_browse_queries_use_sort_indexes_without_temp_btree(self):
+        scrape.store(self.db_path, self.ROWS, self.RATES)
+        cases = [
+            (
+                "idx_catalog_deals",
+                "SELECT model_id FROM catalog WHERE vn_kr_ratio IS NOT NULL AND vn_kr_ratio >= ?1 AND vn_kr_ratio <= ?2 ORDER BY vn_kr_ratio ASC, model_id LIMIT 26 OFFSET 0",
+                (1.0, 9.0),
+            ),
+            (
+                "idx_catalog_all",
+                "SELECT model_id FROM catalog ORDER BY brand, display_name, model_id LIMIT 26 OFFSET 0",
+                (),
+            ),
+            (
+                "idx_catalog_vietnam",
+                "SELECT model_id FROM catalog WHERE is_korea_absent = 1 ORDER BY brand, vn_name, model_id LIMIT 26 OFFSET 0",
+                (),
+            ),
+        ]
+
+        with sqlite3.connect(self.db_path) as conn:
+            for index_name, sql, params in cases:
+                with self.subTest(index=index_name):
+                    plan = "\n".join(row[3] for row in conn.execute(f"EXPLAIN QUERY PLAN {sql}", params))
+                    self.assertIn(index_name, plan)
+                    self.assertNotIn("TEMP B-TREE", plan)
+
+    def test_store_keeps_previous_catalog_when_model_id_is_duplicated(self):
+        scrape.store(self.db_path, self.ROWS, self.RATES)
+        with sqlite3.connect(self.db_path) as conn:
+            before = conn.execute("SELECT model_id FROM catalog ORDER BY model_id").fetchall()
+
+        with self.assertRaises(sqlite3.IntegrityError):
+            scrape.store(self.db_path, [product("KR", "m9", 1.0), product("KR", "m9", 2.0)], self.RATES)
+
+        with sqlite3.connect(self.db_path) as conn:
+            after = conn.execute("SELECT model_id FROM catalog ORDER BY model_id").fetchall()
+        self.assertEqual(after, before)
+
+    def test_fx_rate_keeps_daily_history_and_views_use_latest_date(self):
+        rows = [product("KR", "item", 1000.0), product("VN", "item", 8000.0)]
+        day1 = {"captured_at": "2026-12-20T04:00:00+09:00", "rates": {"USD": 1.0, "KRW": 1000.0, "VND": 10000.0}}
+        day2 = {"captured_at": "2026-12-21T06:00:00+09:00", "rates": {"USD": 1.0, "KRW": 1000.0, "VND": 20000.0}}
+
+        scrape.store(self.db_path, rows, day1)
+        scrape.store(self.db_path, rows, day2)
+
+        with sqlite3.connect(self.db_path) as conn:
+            dates = [r[0] for r in conn.execute("SELECT rate_date FROM fx_rate ORDER BY rate_date")]
+            vn_price_krw = conn.execute("SELECT vn_price_krw FROM price_comparison WHERE model_id = 'item'").fetchone()[0]
+            worth = conn.execute("SELECT vn_price_krw, cheaper_pct FROM worth_buying WHERE model_id = 'item'").fetchone()
+            plan = "\n".join(
+                r[3] for r in conn.execute("EXPLAIN QUERY PLAN SELECT captured_at, rates_json FROM fx_rate ORDER BY rate_date DESC LIMIT 1")
+            )
+
+        self.assertEqual(dates, ["2026-12-20", "2026-12-21"])
+        self.assertEqual(vn_price_krw, 400.0)
+        self.assertEqual(worth, (400.0, 60.0))
+        self.assertIn("sqlite_autoindex_fx_rate_1", plan)
+        self.assertNotIn("TEMP B-TREE", plan)
 
 
 if __name__ == "__main__":

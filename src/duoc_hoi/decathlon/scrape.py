@@ -1,6 +1,8 @@
 """데카트론 전체 상품(한국/베트남)을 SQLite에 저장하고 국가 간 비교 view를 만든다. 실행: uv run python -m duoc_hoi.decathlon.scrape"""
 
 import json
+import math
+import os
 import random
 import re
 import sqlite3
@@ -9,7 +11,7 @@ import time
 import urllib.parse
 import urllib.request
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 SITES = {
@@ -17,7 +19,10 @@ SITES = {
     "VN": "https://www.decathlon.vn/en-VN",
 }
 # 싸다/비싸다 판정에 쓰는 환율은 매 실행마다 그 시점 값으로 가져온다.
-FX_URL = "https://api.exchangerate-api.com/v4/latest/USD"
+FX_URL = "https://open.er-api.com/v6/latest/USD"
+FX_AUTH_URL = "https://v6.exchangerate-api.com/v6/{api_key}/latest/USD"
+KST = timezone(timedelta(hours=9))
+FX_COLUMNS = ["rate_date", "captured_at", "rates_json"]
 # 검색 API는 한 번의 query로 1,000건까지만 준다.
 LIMIT = 1000
 REQUEST_DELAY = (0.7, 1.6)
@@ -43,8 +48,21 @@ COLUMNS = [
     "availability",
 ]
 ATTRIBUTES = ["modelId", "superModelId", "brand", "price", "priceBeforeDiscount", "percentage", "currency", "availability"]
+CATALOG_COLUMNS = [
+    "model_id",
+    "brand",
+    "kr_name",
+    "kr_price",
+    "kr_url",
+    "vn_name",
+    "vn_price",
+    "vn_url",
+    "display_name",
+    "vn_kr_ratio",
+    "is_korea_absent",
+]
 
-SCHEMA = """
+PRODUCT_DDL = """
 CREATE TABLE IF NOT EXISTS product (
     captured_at           TEXT NOT NULL,
     country               TEXT NOT NULL,
@@ -61,13 +79,17 @@ CREATE TABLE IF NOT EXISTS product (
     availability          TEXT,
     PRIMARY KEY (country, model_id)
 );
+"""
 
+FX_RATE_DDL = """
 CREATE TABLE IF NOT EXISTS fx_rate (
+    rate_date   TEXT PRIMARY KEY,
     captured_at TEXT NOT NULL,
-    usd_krw     REAL NOT NULL,
-    usd_vnd     REAL NOT NULL
+    rates_json  TEXT NOT NULL
 );
+"""
 
+VIEWS_DDL = """
 DROP VIEW IF EXISTS price_comparison;
 
 CREATE VIEW price_comparison AS
@@ -87,7 +109,7 @@ SELECT
     kr.url AS kr_url,
     vn.name AS vn_name,
     vn.price AS vn_price,
-    vn.price * (SELECT usd_krw FROM fx_rate) / (SELECT usd_vnd FROM fx_rate) AS vn_price_krw,
+    vn.price * (SELECT CAST(json_extract(rates_json, '$.KRW') AS REAL) FROM fx_rate ORDER BY rate_date DESC LIMIT 1) / (SELECT CAST(json_extract(rates_json, '$.VND') AS REAL) FROM fx_rate ORDER BY rate_date DESC LIMIT 1) AS vn_price_krw,
     vn.price_before_discount AS vn_price_before_discount,
     vn.discount_amount AS vn_discount_amount,
     vn.discount_pct AS vn_discount_pct,
@@ -146,6 +168,53 @@ SELECT
     vn_url
 FROM price_comparison
 WHERE in_vn AND NOT in_kr AND vn_availability <> 'Unavailable';
+"""
+
+CATALOG_DDL = """
+CREATE TABLE IF NOT EXISTS catalog (
+    model_id        TEXT PRIMARY KEY,
+    brand           TEXT,
+    kr_name         TEXT,
+    kr_price        REAL,
+    kr_url          TEXT,
+    vn_name         TEXT,
+    vn_price        REAL,
+    vn_url          TEXT,
+    display_name    TEXT,
+    vn_kr_ratio     REAL,
+    is_korea_absent INTEGER NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_catalog_all
+    ON catalog (brand, display_name, model_id);
+
+CREATE INDEX IF NOT EXISTS idx_catalog_deals
+    ON catalog (vn_kr_ratio ASC, model_id)
+    WHERE vn_kr_ratio IS NOT NULL;
+
+CREATE INDEX IF NOT EXISTS idx_catalog_vietnam
+    ON catalog (brand, vn_name, model_id)
+    WHERE is_korea_absent = 1;
+"""
+
+SCHEMA = "\n".join((PRODUCT_DDL, FX_RATE_DDL, VIEWS_DDL, CATALOG_DDL))
+
+POPULATE_CATALOG = """
+INSERT INTO catalog (
+    model_id, brand,
+    kr_name, kr_price, kr_url,
+    vn_name, vn_price, vn_url,
+    display_name, vn_kr_ratio, is_korea_absent
+)
+SELECT
+    p.model_id, p.brand,
+    p.kr_name, p.kr_price, p.kr_url,
+    p.vn_name, p.vn_price, p.vn_url,
+    COALESCE(p.kr_name, p.vn_name),
+    CASE WHEN p.in_kr AND p.in_vn AND p.kr_price > 0 THEN p.vn_price / p.kr_price END,
+    k.model_id IS NOT NULL
+FROM price_comparison p
+LEFT JOIN korea_absent k ON k.model_id = p.model_id
 """
 
 
@@ -284,35 +353,56 @@ def collect(
     return [to_product(hit, cfg, captured_at) for hit in hits]
 
 
-def parse_rates(payload: dict) -> dict:
-    rates = payload.get("rates") or {}
-    usd_krw, usd_vnd = rates.get("KRW"), rates.get("VND")
-    if not usd_krw or not usd_vnd:
+def fx_url(api_key: str | None = None) -> str:
+    key = (os.environ.get("EXCHANGERATE_API_KEY", "") if api_key is None else api_key).strip()
+    if key:
+        return FX_AUTH_URL.format(api_key=urllib.parse.quote(key, safe=""))
+    return FX_URL
+
+
+def parse_rates(payload: dict) -> dict[str, float]:
+    if payload.get("result") not in (None, "success"):
+        raise RuntimeError(f"환율 API 오류: {payload.get('error-type') or payload.get('result')}")
+    raw = payload.get("conversion_rates") or payload.get("rates") or {}
+    parsed = {
+        str(code): float(value)
+        for code, value in raw.items()
+        if isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value) and value > 0
+    }
+    if "KRW" not in parsed or "VND" not in parsed:
         raise RuntimeError("환율 응답에 KRW 또는 VND가 없음")
-    return {"usd_krw": usd_krw, "usd_vnd": usd_vnd}
+    return parsed
 
 
-def fetch_rates() -> dict:
+def fetch_rates(api_key: str | None = None) -> dict:
     # 공개 JSON API라 브라우저 없이 바로 부른다.
-    request = urllib.request.Request(FX_URL, headers={"User-Agent": "shopping/0.1"})
+    request = urllib.request.Request(fx_url(api_key), headers={"User-Agent": "shopping/0.1"})
     with urllib.request.urlopen(request, timeout=30) as response:
         return parse_rates(json.loads(response.read()))
 
 
+def rebuild_catalog(conn: sqlite3.Connection) -> None:
+    conn.execute("DELETE FROM catalog")
+    conn.execute(POPULATE_CATALOG)
+
+
 def store(db_path: Path, rows: list[dict], rates: dict) -> None:
+    rate_date = rates.get("rate_date") or datetime.fromisoformat(rates["captured_at"]).astimezone(KST).date().isoformat()
+    rates_json = rates["rates_json"] if "rates_json" in rates else json.dumps(rates["rates"], separators=(",", ":"), sort_keys=True)
     with sqlite3.connect(db_path) as conn:
         conn.executescript(SCHEMA)
         # 두 사이트 조회가 모두 끝난 뒤에만 실행되므로, 실패 시 기존 데이터는 그대로 남는다.
         conn.execute("DELETE FROM product")
-        conn.execute("DELETE FROM fx_rate")
         conn.executemany(
             f"INSERT INTO product ({', '.join(COLUMNS)}) VALUES ({', '.join('?' * len(COLUMNS))})",
             [[row[column] for column in COLUMNS] for row in rows],
         )
         conn.execute(
-            "INSERT INTO fx_rate (captured_at, usd_krw, usd_vnd) VALUES (?, ?, ?)",
-            (rates["captured_at"], rates["usd_krw"], rates["usd_vnd"]),
+            "INSERT INTO fx_rate (rate_date, captured_at, rates_json) VALUES (?, ?, ?) "
+            "ON CONFLICT(rate_date) DO UPDATE SET captured_at = excluded.captured_at, rates_json = excluded.rates_json",
+            (rate_date, rates["captured_at"], rates_json),
         )
+        rebuild_catalog(conn)
 
 
 def main() -> None:
@@ -332,12 +422,12 @@ def main() -> None:
             cfg = parse_site(country, fetcher.html(url), url)
             rows += collect(cfg, fetcher, captured_at, report=report)
             print(f"{country} 수집 완료: 누적 {len(rows)}건, {time.time() - started:.0f}초", flush=True)
-    store(DB_PATH, rows, {**rates, "captured_at": captured_at})
+    store(DB_PATH, rows, {"captured_at": captured_at, "rates": rates})
     with sqlite3.connect(DB_PATH) as conn:
         kr, vn, both = conn.execute("SELECT SUM(in_kr), SUM(in_vn), SUM(in_kr AND in_vn) FROM price_comparison").fetchone()
         worth = conn.execute("SELECT COUNT(*) FROM worth_buying").fetchone()[0]
     print(f"KR {kr}개, VN {vn}개, 양쪽에 모두 있는 제품 {both}개")
-    print(f"사기 좋은 제품(한국보다 10% 이상 싼 것) {worth}개, 1 USD = {rates['usd_krw']} KRW = {rates['usd_vnd']} VND")
+    print(f"사기 좋은 제품(한국보다 10% 이상 싼 것) {worth}개, 1 USD = {rates['KRW']} KRW = {rates['VND']} VND")
     print(f"DB: {DB_PATH}")
 
 

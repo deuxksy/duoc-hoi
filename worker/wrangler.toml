@@ -1,0 +1,12 @@
+name = "duoc-hoi-fx"
+main = "index.js"
+compatibility_date = "2026-12-20"
+
+[triggers]
+# KST 06:00 = UTC 21:00
+crons = ["0 21 * * *"]
+
+[[d1_databases]]
+binding = "DB"
+database_name = "shopping-db"
+database_id = "11b63317-6de1-4e0c-991b-90addeec3608"

@@ -18,6 +18,10 @@
 | 이름으로 선택 | `mise run test -- -k PriceRanges` |
 | 전체 수집 | `mise run start` |
 | 로컬 DB 백업 | `mise run backup` |
+| D1 환율 이력 내려받기 | `mise run pull-fx` |
+| 로컬 상품·catalog D1 올리기 | `mise run push-catalog` |
+| 웹(Pages) 배포 | `mise run deploy-web` |
+| 환율 Cron Worker 배포 | `mise run deploy-fx` |
 | 로컬 DB 무결성 검사 | `mise run check-db` |
 | 프로젝트 정보 | `mise run info` |
 | 버전 조회·변경 | `mise run version` / `mise run version -- --bump patch` |
@@ -52,14 +56,15 @@ DB는 `data/decathlon.sqlite`(git 제외)다. Table 2개와 view 3개가 `scrape
 | 이름 | 종류 | 역할 |
 | :--- | :--- | :--- |
 | `product` | table | 나라별 상품 한 행. 기본 키 `(country, model_id)` |
-| `fx_rate` | table | 그 실행의 환율 한 행 (`usd_krw`, `usd_vnd`) |
+| `fx_rate` | table | 일 단위(KST `rate_date` 기본 키) 환율 이력. API가 제공하는 전체 통화(약 166개)를 `rates_json` 컬럼에 JSON 그대로 저장하고 필요 시 파싱한다 |
 | `price_comparison` | view | 양국의 `model_id` 합집합에 한국·베트남 상품을 각각 LEFT JOIN. 베트남 판매가를 원화로 환산한 `vn_price_krw`를 더한다 |
 | `worth_buying` | view | 양쪽에 있고 `vn_price_krw`가 한국 판매가보다 10% 이상 싼 제품. `grade`는 싼 비율 10%마다 1씩 올라 최대 5다 |
 | `korea_absent` | view | 베트남에서 살 수 있지만 한국 사이트에는 없는 제품. 등급은 없다 |
+| `catalog` | table | 웹 조회용 사전 계산 table. 환산 금액은 두지 않고 현지 통화·`vn_kr_ratio`(`vn_price / kr_price`)와 탭별 정렬 index(`idx_catalog_all`, `idx_catalog_deals`, `idx_catalog_vietnam`)만 둔다. `store()`가 채운다 |
 
 `store()`은 두 사이트 수집이 모두 끝난 뒤에야 불리고, `DELETE`와 `INSERT`를 한 transaction으로 묶는다. 수집이나 저장이 실패하면 기존 데이터가 그대로 남는다.
 
-클라우드 사본은 Cloudflare D1의 `shopping-db`이고, 복제할 때 DB를 통째로 교체한다.
+클라우드 사본은 Cloudflare D1의 `shopping-db`다. `product`·`catalog`·view는 로컬이 원본이라 `mise run push-catalog`로 D1에 올리고, `fx_rate`는 D1이 원본이라 `worker/`(`duoc-hoi-fx`)가 매일 KST 06:00(`0 21 * * *` UTC)에 기록하고 `mise run pull-fx`로 로컬에 병합한다.
 
 ## Conventions
 
@@ -73,6 +78,6 @@ DB는 `data/decathlon.sqlite`(git 제외)다. Table 2개와 view 3개가 `scrape
 
 - `data/`는 git에 없고 코드도 만들지 않는다. Fresh clone에서 수집을 돌리면 약 10분을 모두 돈 뒤 `store()`에서 `unable to open database file`로 실패한다. 실행 전에 `mkdir -p data`로 만든다.
 - `SCHEMA`를 바꿔도 기존 DB의 view는 다음 수집 실행 때까지 바뀌지 않는다. View 변경은 `StoreTest`처럼 임시 DB로 검증한다.
-- `fx_rate`에 행이 여러 개여도 view는 오류 없이 첫 행의 환율만 쓴다(2026-12-20 실측). 환율은 항상 한 행만 둔다.
+- `fx_rate`는 일 단위 이력을 쌓으므로 조회 시 항상 `ORDER BY rate_date DESC LIMIT 1`로 최신 행을 읽는다.
 - 베트남 쪽 1,000건 응답은 드물게 중간에 끊긴다. 검색 요청은 60초 안에 끝나지 않으면 실패로 보고 3·10·30초 뒤 최대 세 번 다시 보낸다. stderr의 `검색 API 재시도`는 정상 동작이다.
 - 저장소 폴더를 옮기거나 이름을 바꾸면 `.venv` 안의 script가 옛 경로를 남겨 `uv run`이 `Failed to spawn`으로 실패한다. `uv sync --reinstall`로 다시 설치한다.

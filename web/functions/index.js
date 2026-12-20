@@ -1,8 +1,28 @@
 const pageSize = 25;
+const cacheTtlSeconds = 604_800;
 const tabs = {
-  all: { label: "전체 비교", view: "price_comparison", name: "COALESCE(kr_name, vn_name)", order: "brand, name, model_id" },
-  deals: { label: "구매 추천", view: "worth_buying", name: "kr_name", order: "cheaper_pct DESC, krw_saved DESC, model_id" },
-  vietnam: { label: "한국 미판매", view: "korea_absent", name: "vn_name", order: "brand, name, model_id" },
+  all: {
+    label: "전체 비교",
+    nameCol: "display_name",
+    filter: "",
+    searchCols: "COALESCE(kr_name, '') || ' ' || COALESCE(vn_name, '')",
+    order: "brand, display_name, model_id",
+  },
+  deals: {
+    label: "구매 추천",
+    nameCol: "kr_name",
+    filter: "",
+    dealsRange: true,
+    searchCols: "kr_name",
+    order: "vn_kr_ratio ASC, model_id",
+  },
+  vietnam: {
+    label: "한국 미판매",
+    nameCol: "vn_name",
+    filter: "is_korea_absent = 1",
+    searchCols: "vn_name",
+    order: "brand, vn_name, model_id",
+  },
 };
 
 const number = new Intl.NumberFormat("ko-KR", { maximumFractionDigits: 0 });
@@ -30,10 +50,39 @@ function link(tab, query, page = 1) {
   return `/?${escape(params.toString())}`;
 }
 
-function render({ tab, query, page, rows = [], capturedAt, failed }) {
+function formatTime(label, iso) {
+  if (!iso) return "";
+  const parsed = new Date(iso);
+  if (!Number.isFinite(parsed.valueOf())) return "";
+  return `<p class="updated">${label} <time datetime="${escape(iso)}">${date.format(parsed)} (KST)</time></p>`;
+}
+
+function renderTimestamps(productCapturedAt, fxCapturedAt) {
+  const productHtml = formatTime("상품 수집", productCapturedAt);
+  const fxHtml = formatTime("환율 기준", fxCapturedAt);
+  if (productHtml && fxHtml && productCapturedAt !== fxCapturedAt) {
+    return `<div>${productHtml}${fxHtml}</div>`;
+  }
+  return formatTime("수집 기준", productHtml ? productCapturedAt : fxCapturedAt);
+}
+
+function enrich(row, rate) {
+  if (row.vn_price == null) return { ...row, vn_price_krw: null, krw_saved: null, cheaper_pct: null };
+  const vnPriceKrw = row.vn_price * rate;
+  if (row.kr_price == null || row.kr_price <= 0) {
+    return { ...row, vn_price_krw: vnPriceKrw, krw_saved: null, cheaper_pct: null };
+  }
+  return {
+    ...row,
+    vn_price_krw: vnPriceKrw,
+    krw_saved: Math.round(row.kr_price - vnPriceKrw),
+    cheaper_pct: Math.round(((row.kr_price - vnPriceKrw) / row.kr_price) * 1000) / 10,
+  };
+}
+
+function render({ tab, query, page, rows = [], fxCapturedAt, productCapturedAt, failed }) {
   const deals = tab === "deals";
   const hasNext = rows.length > pageSize;
-  const captured = capturedAt ? new Date(capturedAt) : null;
   return `<!doctype html>
 <html lang="ko">
 <head>
@@ -46,7 +95,7 @@ function render({ tab, query, page, rows = [], capturedAt, failed }) {
 <main>
 <header class="hero">
   <div><p class="brand">득템</p><h1>데카트론 가격 비교</h1><p class="subtitle">한국과 베트남의 판매가를 한눈에</p></div>
-  ${captured && Number.isFinite(captured.valueOf()) ? `<p class="updated">수집 기준 <time datetime="${escape(capturedAt)}">${date.format(captured)} (KST)</time></p>` : ""}
+  ${renderTimestamps(productCapturedAt, fxCapturedAt)}
 </header>
 <section class="catalog" aria-label="상품 목록">
   <div class="toolbar">
@@ -76,41 +125,124 @@ function render({ tab, query, page, rows = [], capturedAt, failed }) {
     ${hasNext ? `<a href="${link(tab, query, page + 1)}">다음 →</a>` : ""}
   </nav>` : ""}
 </section>
+<footer class="credit"><a href="https://www.exchangerate-api.com" target="_blank" rel="noopener noreferrer">Rates By Exchange Rate API</a></footer>
 </main>
 </body>
 </html>`;
 }
 
-export async function onRequestGet({ request, env }) {
+function cacheKey(requestUrl, { tab, query, page, version }) {
+  const url = new URL("/", requestUrl);
+  url.searchParams.set("tab", tab);
+  if (query) url.searchParams.set("q", query);
+  if (page > 1) url.searchParams.set("page", page);
+  url.searchParams.set("v", version);
+  return new Request(url.toString(), { method: "GET" });
+}
+
+export async function onRequestGet({ request, env, waitUntil }) {
   const params = new URL(request.url).searchParams;
   const requestedTab = params.get("tab");
   const tab = Object.hasOwn(tabs, requestedTab) ? requestedTab : "deals";
   const query = (params.get("q") ?? "").trim().slice(0, 100);
   const requestedPage = Number(params.get("page"));
   const page = Number.isInteger(requestedPage) && requestedPage > 0 && requestedPage <= 10_000 ? requestedPage : 1;
-  const { view, name, order } = tabs[tab];
-  const searchNames = tab === "all" ? "COALESCE(kr_name, '') || ' ' || COALESCE(vn_name, '')" : name;
-  const pattern = query ? `%${query.replace(/[!%_]/g, "!$&")}%` : "%";
-  const result = { tab, query, page };
+  const { nameCol, filter, dealsRange, searchCols, order } = tabs[tab];
+  const offset = (page - 1) * pageSize;
+
+  let fx;
+  let productCapturedAt;
+  try {
+    const [fxRes, prodRes] = await env.DB.batch([
+      env.DB.prepare("SELECT captured_at, rates_json FROM fx_rate ORDER BY rate_date DESC LIMIT 1"),
+      env.DB.prepare("SELECT captured_at FROM product LIMIT 1"),
+    ]);
+    fx = fxRes.results[0] ?? null;
+    productCapturedAt = prodRes.results[0]?.captured_at ?? null;
+  } catch (error) {
+    console.error("D1 version query failed", error);
+    return new Response(render({ tab, query, page, failed: true }), {
+      status: 503,
+      headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" },
+    });
+  }
+
+  let rates = null;
+  try {
+    rates = fx?.rates_json ? JSON.parse(fx.rates_json) : null;
+  } catch (error) {
+    console.error("Invalid fx_rate JSON", error);
+  }
+  const rate = rates ? Number(rates.KRW) / Number(rates.VND) : NaN;
+  if (!fx?.captured_at || !Number.isFinite(rate) || rate <= 0) {
+    console.error("Invalid fx_rate row", fx);
+    return new Response(render({ tab, query, page, failed: true }), {
+      status: 503,
+      headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" },
+    });
+  }
+
+  const version = productCapturedAt ? `${productCapturedAt}_${fx.captured_at}` : fx.captured_at;
+  const cache = typeof caches !== "undefined" ? caches.default : null;
+  const key = cache ? cacheKey(request.url, { tab, query, page, version }) : null;
+
+  if (key) {
+    try {
+      const cached = await cache.match(key);
+      if (cached) return cached;
+    } catch (error) {
+      console.error("Cache match failed", error);
+    }
+  }
+
+  const result = { tab, query, page, fxCapturedAt: fx.captured_at, productCapturedAt };
+  const conditions = [];
+  const bindings = [];
+  if (dealsRange) {
+    conditions.push(`vn_kr_ratio IS NOT NULL AND vn_kr_ratio >= ?${bindings.length + 1} AND vn_kr_ratio <= ?${bindings.length + 2}`);
+    bindings.push(0.1 / rate, 0.9 / rate);
+  } else if (filter) {
+    conditions.push(filter);
+  }
+  if (query) {
+    const pattern = `%${query.replace(/[!%_]/g, "!$&")}%`;
+    const pIdx = bindings.length + 1;
+    conditions.push(`((${searchCols}) LIKE ?${pIdx} ESCAPE '!' OR brand LIKE ?${pIdx} ESCAPE '!' OR model_id LIKE ?${pIdx} ESCAPE '!')`);
+    bindings.push(pattern);
+  }
+  const where = conditions.length ? `WHERE ${conditions.join(" AND ")}` : "";
+  const limitIdx = bindings.length + 1;
+  const offsetIdx = bindings.length + 2;
+  bindings.push(pageSize + 1, offset);
+
+  const productsStmt = env.DB.prepare(`
+    SELECT model_id, brand, ${nameCol} AS name, kr_price, kr_url, vn_price, vn_url
+    FROM catalog
+    ${where}
+    ORDER BY ${order} LIMIT ?${limitIdx} OFFSET ?${offsetIdx}
+  `).bind(...bindings);
 
   try {
-    const [products, capture] = await env.DB.batch([
-      env.DB.prepare(`
-        SELECT *, ${name} AS name FROM ${view}
-        WHERE ?1 = '%' OR (${searchNames}) LIKE ?1 ESCAPE '!' OR brand LIKE ?1 ESCAPE '!' OR model_id LIKE ?1 ESCAPE '!'
-        ORDER BY ${order} LIMIT ?2 OFFSET ?3
-      `).bind(pattern, pageSize + 1, (page - 1) * pageSize),
-      env.DB.prepare("SELECT captured_at FROM fx_rate LIMIT 1"),
-    ]);
-    result.rows = products.results;
-    result.capturedAt = capture.results[0]?.captured_at;
+    const products = await productsStmt.all();
+    result.rows = products.results.map((row) => enrich(row, rate));
   } catch (error) {
     console.error("D1 catalog query failed", error);
     result.failed = true;
   }
 
-  return new Response(render(result), {
+  const response = new Response(render(result), {
     status: result.failed ? 503 : 200,
-    headers: { "Content-Type": "text/html; charset=utf-8" },
+    headers: {
+      "Content-Type": "text/html; charset=utf-8",
+      "Cache-Control": result.failed ? "no-store" : `public, max-age=60, s-maxage=${cacheTtlSeconds}`,
+    },
   });
+
+  if (!result.failed && key) {
+    const put = cache.put(key, response.clone()).catch((error) => console.error("Cache put failed", error));
+    if (typeof waitUntil === "function") waitUntil(put);
+    else await put;
+  }
+
+  return response;
 }

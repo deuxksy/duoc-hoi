@@ -14,4 +14,5 @@
 
 ## Explanation
 
+- [시스템 아키텍처](./explanation/architecture.md) — 로컬 수집 → D1 → 환율 Cron Worker → Pages + Cache API 전체 구조와 조회 흐름
 - [가격 비교 설계](./explanation/price-comparison-design.md) — 조회를 브랜드별로 나눈 이유, 현지 통화 저장, 알려진 문제
