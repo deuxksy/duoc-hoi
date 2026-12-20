@@ -29,10 +29,14 @@ mise run start
 | `mise run version` | 현재 패키지 버전 확인 |
 | `mise run version -- --bump patch` | 패치 버전 올리기 |
 
-사기 좋은 제품을 확인합니다.
+사기 좋은 제품의 가격과 한국·베트남 상품 페이지를 확인합니다.
 
 ```bash
-sqlite3 -header -column data/decathlon.sqlite "SELECT model_id, brand, kr_price, vn_price_krw, grade FROM worth_buying ORDER BY grade DESC, krw_saved DESC LIMIT 10;"
+sqlite3 -readonly -header -column data/decathlon.sqlite "
+SELECT model_id, brand, kr_price, vn_price_krw, grade, kr_url, vn_url
+FROM worth_buying
+ORDER BY grade DESC, krw_saved DESC
+LIMIT 10;"
 ```
 
 ## 문서 인덱스
