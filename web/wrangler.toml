@@ -1,0 +1,8 @@
+name = "duoc-hoi"
+pages_build_output_dir = "./public"
+compatibility_date = "2026-12-20"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "shopping-db"
+database_id = "11b63317-6de1-4e0c-991b-90addeec3608"

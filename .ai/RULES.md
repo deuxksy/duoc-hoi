@@ -53,7 +53,7 @@ DB는 `data/decathlon.sqlite`(git 제외)다. Table 2개와 view 3개가 `scrape
 | :--- | :--- | :--- |
 | `product` | table | 나라별 상품 한 행. 기본 키 `(country, model_id)` |
 | `fx_rate` | table | 그 실행의 환율 한 행 (`usd_krw`, `usd_vnd`) |
-| `price_comparison` | view | 한국 행과 베트남 행을 `model_id`로 FULL OUTER JOIN. 베트남 판매가를 원화로 환산한 `vn_price_krw`를 더한다 |
+| `price_comparison` | view | 양국의 `model_id` 합집합에 한국·베트남 상품을 각각 LEFT JOIN. 베트남 판매가를 원화로 환산한 `vn_price_krw`를 더한다 |
 | `worth_buying` | view | 양쪽에 있고 `vn_price_krw`가 한국 판매가보다 10% 이상 싼 제품. `grade`는 싼 비율 10%마다 1씩 올라 최대 5다 |
 | `korea_absent` | view | 베트남에서 살 수 있지만 한국 사이트에는 없는 제품. 등급은 없다 |
 

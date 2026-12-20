@@ -94,8 +94,13 @@ SELECT
     vn.currency AS vn_currency,
     vn.availability AS vn_availability,
     vn.url AS vn_url
-FROM (SELECT * FROM product WHERE country = 'KR') kr
-FULL OUTER JOIN (SELECT * FROM product WHERE country = 'VN') vn ON vn.model_id = kr.model_id;
+FROM (
+    SELECT model_id FROM product WHERE country = 'KR'
+    UNION
+    SELECT model_id FROM product WHERE country = 'VN'
+) models
+LEFT JOIN product kr ON kr.country = 'KR' AND kr.model_id = models.model_id
+LEFT JOIN product vn ON vn.country = 'VN' AND vn.model_id = models.model_id;
 
 DROP VIEW IF EXISTS worth_buying;
 
