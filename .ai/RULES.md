@@ -36,9 +36,12 @@ Test는 1초 미만에 끝난다. 전체 수집은 Google Chrome이 필요하고
 
 - `src/duoc_hoi/decathlon/scrape.py` — 순수 logic: 검색 설정 해석(`parse_site`), 조회 분할(`collect`), 재시도(`search`), 저장(`store`). `playwright`는 `main()` 안에서만 import한다.
 - `src/duoc_hoi/decathlon/fetchers.py` — `BrowserFetcher`: 실제 Chrome(Playwright `channel="chrome"`)을 한 번 띄워 page를 재사용한다. HTML 문서와 Algolia 호출만 받고, 검색 요청은 열어둔 page 안의 `fetch`로 보낸다.
-- `tests/test_decathlon_scrape.py` — `unittest` class를 pytest로 실행한다. Browser 계층은 test가 없다.
+- `src/duoc_hoi/decathlon/sync.py` — 로컬 SQLite ↔ Cloudflare D1 테이블 단위 동기화(`pull-fx`, `push-catalog`).
+- `web/functions/index.js` — Cloudflare Pages Function: `catalog` 인덱스 조회, JS 원화 환산, 7일 Cache API(`caches.default`, `product`+`fx_rate` 2줄 버전 키).
+- `worker/index.js` — Cloudflare Cron Worker(`duoc-hoi-fx`): 매일 KST 06:00(`0 21 * * *` UTC) 전체 통화 환율을 `fx_rate`에 일 단위 upsert.
+- `tests/test_decathlon_scrape.py`, `tests/test_decathlon_sync.py` — `unittest` class를 pytest로 실행한다. Browser·JS 계층은 pytest 대상이 아니다.
 
-Pipeline: `main` → `fetch_rates`(환율) → `BrowserFetcher.html`(홈페이지) → `parse_site` → `collect`(brand별 `search`) → `to_product` → `store` → view 3개
+Pipeline: `main` → `fetch_rates`(환율) → `BrowserFetcher.html`(홈페이지) → `parse_site` → `collect`(brand별 `search`) → `to_product` → `store` → `catalog` + view 3개
 
 ### 수집
 
@@ -51,7 +54,7 @@ Pipeline: `main` → `fetch_rates`(환율) → `BrowserFetcher.html`(홈페이�
 
 ### 저장
 
-DB는 `data/decathlon.sqlite`(git 제외)다. Table 2개와 view 3개가 `scrape.py`의 `SCHEMA` 문자열 하나에 정의돼 있고 `store()`가 매 실행 때 다시 만든다. Schema를 바꾸려면 `SCHEMA`만 고친다.
+DB는 `data/decathlon.sqlite`(git 제외)다. Table 3개와 view 3개가 `scrape.py`의 DDL 상수(`PRODUCT_DDL`, `FX_RATE_DDL`, `VIEWS_DDL`, `CATALOG_DDL` → `SCHEMA`)에 정의돼 있고 `store()`가 매 실행 때 적용한다. Schema를 바꾸려면 해당 DDL 상수를 고친다.
 
 | 이름 | 종류 | 역할 |
 | :--- | :--- | :--- |
@@ -62,21 +65,23 @@ DB는 `data/decathlon.sqlite`(git 제외)다. Table 2개와 view 3개가 `scrape
 | `korea_absent` | view | 베트남에서 살 수 있지만 한국 사이트에는 없는 제품. 등급은 없다 |
 | `catalog` | table | 웹 조회용 사전 계산 table. 환산 금액은 두지 않고 현지 통화·`vn_kr_ratio`(`vn_price / kr_price`)와 탭별 정렬 index(`idx_catalog_all`, `idx_catalog_deals`, `idx_catalog_vietnam`)만 둔다. `store()`가 채운다 |
 
-`store()`은 두 사이트 수집이 모두 끝난 뒤에야 불리고, `DELETE`와 `INSERT`를 한 transaction으로 묶는다. 수집이나 저장이 실패하면 기존 데이터가 그대로 남는다.
+`store()`은 두 사이트 수집이 모두 끝난 뒤에야 불리고, `product`·`catalog` 교체와 당일 `fx_rate` upsert를 한 transaction으로 묶는다(`fx_rate`의 이전 날짜 이력은 유지). 수집이나 저장이 실패하면 기존 데이터가 그대로 남는다.
 
 클라우드 사본은 Cloudflare D1의 `shopping-db`다. `product`·`catalog`·view는 로컬이 원본이라 `mise run push-catalog`로 D1에 올리고, `fx_rate`는 D1이 원본이라 `worker/`(`duoc-hoi-fx`)가 매일 KST 06:00(`0 21 * * *` UTC)에 기록하고 `mise run pull-fx`로 로컬에 병합한다.
 
 ## Conventions
 
-- 금액은 각 사이트 현지 통화 그대로 저장하고 환산은 view에서만 한다. 환율은 매 실행마다 그 시점 값을 조회한다(고정 금지). 가져오지 못하면 수집을 시작하지 않는다.
+- 금액은 각 사이트 현지 통화 그대로 저장하고 환산은 view와 웹 응답 계층(`web/functions/index.js`)에서만 한다. 환율은 매 실행마다 그 시점 값을 조회한다(고정 금지). 가져오지 못하면 수집을 시작하지 않는다.
 - 한국 가격이 베트남 환산 가격의 10배를 넘는 제품은 데이터 오류로 보고 `worth_buying`에서 뺀다.
-- 쇼핑몰 요청은 실제 Chrome 안에서만 보낸다. Proxy 순환, CAPTCHA 우회, header 꾸미기는 넣지 않는다. 환율 공개 JSON API는 `urllib`로 부른다.
+- 쇼핑몰 요청은 실제 Chrome 안에서만 보낸다. Proxy 순환, CAPTCHA 우회, header 꾸미기는 넣지 않는다. 환율 JSON API(`EXCHANGERATE_API_KEY` 설정 시 `v6.exchangerate-api.com`, 미설정 시 `open.er-api.com`)는 `scrape.py`에서 `urllib`로, `worker/index.js`에서 `fetch`로 부른다.
 - Test는 network와 browser 없이 통과해야 한다. `scrape.py`는 fetcher를 `html`, `post_json`, `diagnostics` method만 쓰는 duck typing으로 다루고, test는 `FakeAlgolia`(검색 조건을 memory 상품 목록에 적용)과 `ScriptedFetcher`(정해진 응답을 차례로 반환)로 갈아 끼운다. 지연과 재시도 대기는 `pause`, `report` 인자로 주입받아 test에서 건너뛴다.
 - 작업마다 설계(spec)와 구현 계획(plan)을 `docs/superpowers/specs/`, `docs/superpowers/plans/`에 `YYYY-MM-DD-<주제>` 이름으로 남긴다. 수집 설계의 배경과 알려진 문제는 `docs/superpowers/specs/2026-12-20-decathlon-kr-vn-price-compare-design.md`가 Source of Truth다.
 
 ## Gotchas
 
-- `data/`는 git에 없고 코드도 만들지 않는다. Fresh clone에서 수집을 돌리면 약 10분을 모두 돈 뒤 `store()`에서 `unable to open database file`로 실패한다. 실행 전에 `mkdir -p data`로 만든다.
+- `data/`는 git에 없고 `scrape.py`도 만들지 않는다. `mise run start`는 자동으로 `mkdir -p data`를 실행하지만, `scrape` 모듈을 직접 실행할 때는 `data/`가 없으면 약 10분 수집 뒤 `store()`에서 `unable to open database file`로 실패한다.
+- `EXCHANGERATE_API_KEY`는 로컬 `.env`(git 제외, `mise.toml` 자동 로드)와 `worker/` Cloudflare Secret으로 관리하며 git에 커밋하지 않는다.
+- `web/functions/index.js`와 `worker/index.js`는 `mise run test`(pytest)에 포함되지 않으므로 변경 시 Node 24로 별도 검증한다.
 - `SCHEMA`를 바꿔도 기존 DB의 view는 다음 수집 실행 때까지 바뀌지 않는다. View 변경은 `StoreTest`처럼 임시 DB로 검증한다.
 - `fx_rate`는 일 단위 이력을 쌓으므로 조회 시 항상 `ORDER BY rate_date DESC LIMIT 1`로 최신 행을 읽는다.
 - 베트남 쪽 1,000건 응답은 드물게 중간에 끊긴다. 검색 요청은 60초 안에 끝나지 않으면 실패로 보고 3·10·30초 뒤 최대 세 번 다시 보낸다. stderr의 `검색 API 재시도`는 정상 동작이다.

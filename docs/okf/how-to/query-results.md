@@ -93,7 +93,14 @@ sqlite3 -csv -header data/decathlon.sqlite "SELECT kr_price, ROUND(vn_price_krw)
 DB에 든 판정은 이 환율로 계산한 것입니다.
 
 ```sql
-SELECT captured_at, usd_krw, usd_vnd FROM fx_rate;
+SELECT
+  rate_date,
+  captured_at,
+  json_extract(rates_json, '$.KRW') AS usd_krw,
+  json_extract(rates_json, '$.VND') AS usd_vnd
+FROM fx_rate
+ORDER BY rate_date DESC
+LIMIT 5;
 ```
 
-`usd_krw`는 1달러당 원화이고 `usd_vnd`는 1달러당 베트남 동입니다.
+`usd_krw`는 1달러당 원화이고 `usd_vnd`는 1달러당 베트남 동입니다. 최신 날짜부터 최대 5일치를 보여 줍니다.
