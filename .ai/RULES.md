@@ -11,12 +11,16 @@
 
 | 작업 | Command |
 | :--- | :--- |
-| 도구 설치 | `mise install` — Python 3.14, uv (`mise.toml`) |
-| 의존성 동기화 | `uv sync` |
-| Test 전체 | `uv run pytest` |
-| Test 1개 | `uv run pytest tests/test_decathlon_scrape.py::SearchTest::test_returns_data_on_200` |
-| 이름으로 선택 | `uv run pytest -k PriceRanges` |
-| 전체 수집 | `uv run python -m duoc_hoi.decathlon.scrape` |
+| 도구 설치 | `mise install --locked` |
+| 의존성 동기화 | `mise run setup` |
+| Test 전체 | `mise run test` |
+| Test 1개 | `mise run test -- tests/test_decathlon_scrape.py::SearchTest::test_returns_data_on_200` |
+| 이름으로 선택 | `mise run test -- -k PriceRanges` |
+| 전체 수집 | `mise run start` |
+| 로컬 DB 백업 | `mise run backup` |
+| 로컬 DB 무결성 검사 | `mise run check-db` |
+| 프로젝트 정보 | `mise run info` |
+| 버전 조회·변경 | `mise run version` / `mise run version -- --bump patch` |
 
 Lint·typecheck 도구는 미설정. 도입 시 이 표를 갱신한다.
 

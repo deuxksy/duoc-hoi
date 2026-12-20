@@ -8,27 +8,26 @@
 
 ## 빠른 시작
 
-필요한 것은 mise와 Google Chrome입니다. Python 3.14와 uv는 `mise install`로 설치됩니다.
-
-도구와 의존성을 설치합니다.
+저장소를 clone하고 프로젝트 루트로 이동합니다. 실행 환경에는 mise와 Google Chrome이 필요합니다.
 
 ```bash
-mise install
-uv sync
+mise trust
+mise run start
 ```
 
-테스트로 환경을 확인합니다. 네트워크와 브라우저 없이 1초 안에 끝납니다.
+첫 실행에서 Python, uv, Python 패키지를 준비합니다. 전체 수집은 데카트론 두 사이트에 실제 요청을 보내며 약 10분 걸립니다.
 
-```bash
-uv run pytest
-```
+작업 목록은 `mise tasks`에서 확인합니다. 처음이라면 `100-info`로 프로젝트를 확인하고 `200-start`로 수집을 시작합니다. 수집한 DB는 `290-check-db`로 확인하고 `400-backup`으로 보관합니다. 코드를 변경했으면 배포 전에 `300-test`를 실행합니다.
 
-전체 상품을 수집합니다. 데카트론 두 사이트에 실제 요청을 보내며 약 10분 걸립니다.
-
-```bash
-mkdir -p data
-uv run python -m duoc_hoi.decathlon.scrape
-```
+| 명령 | 용도 |
+| :--- | :--- |
+| `mise run setup` | 수집 실행 전에 Python 패키지만 설치 |
+| `mise run backup` | 현재 SQLite DB의 스냅샷을 `data/backups/`에 저장 |
+| `mise run test` | 브라우저와 네트워크 없이 단위 테스트 실행 |
+| `mise run check-db` | 수집한 SQLite DB의 무결성 검사 |
+| `mise run info` | 프로젝트 이름, 버전, 설명 표시 |
+| `mise run version` | 현재 패키지 버전 확인 |
+| `mise run version -- --bump patch` | 패치 버전 올리기 |
 
 사기 좋은 제품을 확인합니다.
 

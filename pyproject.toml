@@ -6,7 +6,7 @@ build-backend = "hatchling.build"
 name = "duoc-hoi"
 version = "0.1.0"
 description = "인터넷에서 조회 가능한 정보를 크롤링해 DB로 쌓는 프로젝트. 이름은 베트남어 'được hời'(이득 보고 사다, 사기 좋다)에서 왔고, 첫 주제는 베트남 여행 쇼핑이다."
-requires-python = ">=3.12"
+requires-python = ">=3.14"
 dependencies = [
     "playwright>=1.40",
 ]

@@ -1,3 +1,90 @@
 [tools]
 python = "3.14"
 uv = "0.12.5"
+
+[settings]
+lockfile = true
+
+# 100번대 로컬 시작 준비, 200번대 실행·결과 확인, 300번대 로컬 테스트
+# 400번대 인프라: 400–449 백업·복구, 450–469 리소스·호스트 설정, 470–499 배포·배포 후 검증
+# 900번대 예비
+[tasks.100-info]
+alias = "info"
+description = "처음이라면 프로젝트 이름, 버전, 설명 확인"
+run = '''
+python - <<'PYTHON'
+import tomllib
+
+with open("pyproject.toml", "rb") as file:
+    project = tomllib.load(file)["project"]
+
+print(project["name"], project["version"])
+print(project["description"])
+PYTHON
+'''
+
+[tasks.101-version]
+alias = "version"
+description = "릴리스 작업 시 프로젝트 버전 조회 또는 변경"
+run = 'uv version --no-sync --python "$(mise which python)"'
+
+[tasks.110-setup]
+alias = "setup"
+description = "로컬 실행 준비 · 잠금 파일에 맞춰 Python 의존성 설치"
+run = 'uv sync --locked --python "$(mise which python)"'
+
+[tasks.200-start]
+alias = "start"
+description = "Chrome이 준비되면 실행 · 의존성 설치 후 상품을 수집해 SQLite에 저장"
+run = [
+  "mkdir -p data",
+  'uv run --locked --python "$(mise which python)" python -m duoc_hoi.decathlon.scrape',
+]
+
+[tasks.290-check-db]
+alias = "check-db"
+description = "수집 후 로컬 SQLite 무결성 검사"
+run = '''
+python - <<'PYTHON'
+import sqlite3
+from contextlib import closing
+
+with closing(sqlite3.connect("file:data/decathlon.sqlite?mode=ro", uri=True)) as database:
+    results = database.execute("PRAGMA integrity_check").fetchall()
+
+if results != [("ok",)]:
+    raise SystemExit("\n".join(message for (message,) in results))
+
+print("data/decathlon.sqlite: ok")
+PYTHON
+'''
+
+[tasks.300-test]
+alias = "test"
+description = "코드 변경 후 배포 전에 로컬 단위 테스트 실행"
+run = 'uv run --locked --python "$(mise which python)" pytest'
+
+[tasks.400-backup]
+alias = "backup"
+description = "수집 후 SQLite 스냅샷을 data/backups/에 저장"
+run = '''
+python - <<'PYTHON'
+import sqlite3
+from contextlib import closing
+from datetime import datetime, timezone
+from pathlib import Path
+from tempfile import NamedTemporaryFile
+
+with closing(sqlite3.connect("file:data/decathlon.sqlite?mode=ro", uri=True)) as source:
+    directory = Path("data/backups")
+    directory.mkdir(parents=True, exist_ok=True)
+    timestamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    with NamedTemporaryFile(dir=directory, prefix=f"decathlon-{timestamp}-") as temporary:
+        with closing(sqlite3.connect(temporary.name)) as backup:
+            source.backup(backup)
+        destination = Path(temporary.name).with_suffix(".sqlite")
+        destination.hardlink_to(temporary.name)
+
+print(destination)
+PYTHON
+'''
