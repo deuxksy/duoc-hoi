@@ -47,8 +47,8 @@ Pipeline: `main` → `fetch_rates`(환율) → `BrowserFetcher.html`(홈페이�
 
 한국(`KR`)과 베트남(`VN`) 사이트는 같은 Next.js platform이고, 목록은 나라별 Algolia 검색 index에서 온다. 검색용 공개 key와 index 이름은 코드에 넣지 않고 홈페이지 HTML의 `__NEXT_DATA__`에서 실행 시점에 읽는다.
 
-- 검색 API는 한 번의 query에 1,000건(`LIMIT`)까지 주고, 그보다 많으면 오류 없이 잘라서 돌려준다. `hits_of`가 `nbHits`와 건수가 다르면 중단한다.
-- 상품마다 brand가 하나라는 전제로 brand별로 나눠 조회하면 전체를 빠짐없이 겹치지 않게 덮는다. 1,000건이 넘는 brand는 `price_ranges`가 가격 범위로 더 나눈다.
+- 검색 API는 한 번의 query에 1,000건까지 주고, 그보다 많으면 오류 없이 잘라서 돌려준다. 1,000건 응답은 회선 상태에 따라 끊길 수 있어 수집은 한 번에 250건(`PAGE_SIZE`)씩 받는다. `hits_of`가 `nbHits`와 건수가 다르면 중단한다.
+- 상품마다 brand가 하나라는 전제로 brand별로 나눠 조회하면 전체를 빠짐없이 겹치지 않게 덮는다. 250건이 넘는 brand는 `price_ranges`가 가격 범위로 더 나눈다.
 - Brand가 없거나 둔 상품은 누락·중복을 만든다. Brand 집계 합계가 index 전체 건수와 다르면 조회 전에 중단하고, 수집 뒤 건수가 다르면 중단한다. 조용히 넘기지 않는다.
 - 나라 간 비교의 key는 `model_id`(색상까지 같은 상품)다. `super_model_id`는 색상이 다른 제품군을 묶는다.
 
@@ -84,5 +84,5 @@ DB는 `data/decathlon.sqlite`(git 제외)다. Table 3개와 view 3개가 `scrape
 - `web/functions/index.js`와 `worker/index.js`는 `mise run test`(pytest)에 포함되지 않으므로 변경 시 Node 24로 별도 검증한다.
 - `SCHEMA`를 바꿔도 기존 DB의 view는 다음 수집 실행 때까지 바뀌지 않는다. View 변경은 `StoreTest`처럼 임시 DB로 검증한다.
 - `fx_rate`는 일 단위 이력을 쌓으므로 조회 시 항상 `ORDER BY rate_date DESC LIMIT 1`로 최신 행을 읽는다.
-- 베트남 쪽 1,000건 응답은 드물게 중간에 끊긴다. 검색 요청은 60초 안에 끝나지 않으면 실패로 보고 3·10·30초 뒤 최대 세 번 다시 보낸다. stderr의 `검색 API 재시도`는 정상 동작이다.
+- 큰 응답은 회선 상태에 따라 중간에 끊긴다. 1,000건씩 받던 2026-12-25에는 재시도로도 넘기지 못해 수집이 중단됐고, 그래서 250건씩 받는다. 검색 요청은 60초 안에 끝나지 않으면 실패로 보고 3·10·30초 뒤 최대 세 번 다시 보낸다. stderr의 `검색 API 재시도`는 정상 동작이다.
 - 저장소 폴더를 옮기거나 이름을 바꾸면 `.venv` 안의 script가 옛 경로를 남겨 `uv run`이 `Failed to spawn`으로 실패한다. `uv sync --reinstall`로 다시 설치한다.

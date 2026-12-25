@@ -23,8 +23,8 @@ FX_URL = "https://open.er-api.com/v6/latest/USD"
 FX_AUTH_URL = "https://v6.exchangerate-api.com/v6/{api_key}/latest/USD"
 KST = timezone(timedelta(hours=9))
 FX_COLUMNS = ["rate_date", "captured_at", "rates_json"]
-# 검색 API는 한 번의 query로 1,000건까지만 준다.
-LIMIT = 1000
+# 검색 API는 한 번의 query로 1,000건까지만 주지만, 1,000건 응답(약 2.7MB)은 회선 상태에 따라 10~15초 만에 끊긴다. 한 번에 250건씩 받는다.
+PAGE_SIZE = 250
 REQUEST_DELAY = (0.7, 1.6)
 RETRYABLE = {429, 500, 502, 503, 504}
 BACKOFF_SECONDS = (3, 10, 30)
@@ -247,7 +247,7 @@ def parse_site(country: str, html: str, url: str) -> SiteConfig:
 
 
 def describe_failure(status: int, data: dict | None) -> str:
-    # status 0 은 브라우저 안에서 fetch 자체가 실패한 것이다. 베트남 쪽 1,000건 응답이 드물게 중간에 끊길 때 나타난다.
+    # status 0 은 브라우저 안에서 fetch 자체가 실패한 것이다. 큰 응답이 중간에 끊길 때 나타난다.
     if status == 0:
         return f"fetch 실패 ({(data or {}).get('message', '')})"
     return f"HTTP {status} {(data or {}).get('message', '')}".rstrip()
@@ -320,7 +320,7 @@ def to_product(hit: dict, cfg: SiteConfig, captured_at: str) -> dict:
 
 
 def collect(
-    cfg: SiteConfig, fetcher, captured_at: str, limit: int = LIMIT, pause=time.sleep, report=lambda note: None
+    cfg: SiteConfig, fetcher, captured_at: str, limit: int = PAGE_SIZE, pause=time.sleep, report=lambda note: None
 ) -> list[dict]:
     """브랜드는 상품마다 값이 하나라 전체를 빠짐없이 겹치지 않게 나눈다. limit 을 넘는 브랜드는 가격대로 더 나눈다."""
     page = {"page": 0, "hitsPerPage": limit, "attributesToRetrieve": [*ATTRIBUTES, f"name_{cfg.lang}", f"url_{cfg.lang}"]}

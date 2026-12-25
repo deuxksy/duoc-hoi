@@ -286,6 +286,23 @@ class CollectTest(unittest.TestCase):
         self.assertEqual(sorted(row["model_id"] for row in rows), ["m1", "m2", "m3", "m4", "m5"])
         self.assertEqual(notes, ["검색 API 재시도: fetch 실패 (TypeError: Failed to fetch)"])
 
+    def test_default_unit_keeps_every_query_at_most_250_hits(self):
+        hits = [hit(f"m{number}", "A", number) for number in range(1, 252)]
+        fake = FakeAlgolia(hits)
+
+        rows = scrape.collect(site_config(), fake, "2026-12-20T02:30:00+09:00", pause=lambda seconds: None)
+
+        self.assertEqual(sorted(row["model_id"] for row in rows), sorted(f"m{number}" for number in range(1, 252)))
+        queries = [body for body in fake.bodies if body.get("facetFilters") and not body.get("facets")]
+        self.assertGreater(len(queries), 1)
+        self.assertLessEqual(max(body["hitsPerPage"] for body in queries), 250)
+
+    def test_raises_when_one_price_holds_more_than_the_query_unit(self):
+        hits = [hit(f"m{number}", "A", 1000) for number in range(1, 252)]
+
+        with self.assertRaisesRegex(RuntimeError, "잘림"):
+            scrape.collect(site_config(), FakeAlgolia(hits), "2026-12-20T02:30:00+09:00", pause=lambda seconds: None)
+
 
 class ToProductTest(unittest.TestCase):
     def test_records_local_amounts_including_discount_amount(self):
