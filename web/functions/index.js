@@ -1,7 +1,8 @@
 const pageSize = 25;
 const cacheTtlSeconds = 604_800;
-const renderVersion = 16;
+const renderVersion = 18;
 const runningBrands = ["KIPRUN", "KALENJI", "EVADICT"];
+const defaultBrand = runningBrands[0];
 const vietnamPriceSort = { label: "베트남 가격 낮은 순", order: "vn_price IS NULL, vn_price, model_id" };
 const tabs = {
   all: {
@@ -19,7 +20,7 @@ const tabs = {
     dealsRange: true,
     searchCols: "kr_name",
     order: "vn_kr_ratio ASC, model_id",
-    sortLabel: "할인율 높은 순",
+    sortLabel: "절감액 큰 순",
   },
   vietnam: {
     label: "한국 미판매",
@@ -78,7 +79,7 @@ function ratings(row, tab) {
 function catalogParams({ tab, query, brand, sort, page = 1 }) {
   const params = new URLSearchParams({ tab });
   if (query) params.set("q", query);
-  if (brand) params.set("brand", brand);
+  if (brand !== undefined) params.set("brand", brand);
   if (sort) params.set("sort", sort);
   if (page > 1) params.set("page", page);
   return params;
@@ -90,7 +91,7 @@ function link(state) {
 
 function sortOptions(tab) {
   const options = { "": { label: tabs[tab].sortLabel, order: tabs[tab].order } };
-  if (tab === "deals") options.savings = { label: "절감액 큰 순" };
+  if (tab === "deals") options.discount = { label: "할인율 높은 순", order: tabs.deals.order };
   options.price = vietnamPriceSort;
   return options;
 }
@@ -160,8 +161,8 @@ function render({ tab, query, page, brand = "", sort = "", brands = [], rows = [
       `<a href="${link({ tab: key, query, brand, sort: key === tab ? sort : "" })}"${key === tab ? ' aria-current="page"' : ""}>${item.label}</a>`).join("")}</nav>
     <form action="/" role="search">
       <input type="hidden" name="tab" value="${tab}">
-      <select name="brand" aria-label="브랜드">${option("", "브랜드 전체", brand)}${brands.map((name) => option(name, name, brand)).join("")}</select>
-      <select name="sort" aria-label="정렬">${Object.entries(sortOptions(tab)).map(([key, item]) => option(key, item.label, sort)).join("")}</select>
+      <select name="brand" aria-label="브랜드" onchange="this.form.requestSubmit()">${option("", "브랜드 전체", brand)}${brands.map((name) => option(name, name, brand)).join("")}</select>
+      <select name="sort" aria-label="정렬" onchange="this.form.requestSubmit()">${Object.entries(sortOptions(tab)).map(([key, item]) => option(key, item.label, sort)).join("")}</select>
       <input type="search" name="q" aria-label="상품명, 브랜드, 모델 ID 검색" placeholder="상품명, 브랜드, 모델 ID" maxlength="100" value="${escape(query)}">
       <button aria-label="검색">🔍</button>
     </form>
@@ -208,7 +209,7 @@ export async function onRequestGet({ request, env, waitUntil }) {
   const sorts = sortOptions(tab);
   const requestedSort = params.get("sort") ?? "";
   const sort = Object.hasOwn(sorts, requestedSort) ? requestedSort : "";
-  const requestedBrand = (params.get("brand") ?? "").trim().slice(0, 100);
+  const requestedBrand = (params.get("brand") ?? defaultBrand).trim().slice(0, 100);
   const offset = (page - 1) * pageSize;
 
   let fx;
@@ -300,7 +301,7 @@ export async function onRequestGet({ request, env, waitUntil }) {
   }
   const where = conditions.length ? `WHERE ${conditions.join(" AND ")}` : "";
   let order = sorts[sort].order;
-  if (sort === "savings") {
+  if (tab === "deals" && sort === "") {
     bindings.push(rate);
     order = `(kr_price - vn_price * ?${bindings.length}) DESC, model_id`;
   }
