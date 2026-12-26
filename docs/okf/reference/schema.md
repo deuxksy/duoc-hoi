@@ -3,6 +3,8 @@
 - [위치와 갱신](#위치와-갱신)
 - [구조](#구조)
 - [product](#product)
+- [product_image](#product_image)
+- [product_review](#product_review)
 - [fx_rate](#fx_rate)
 - [price_comparison](#price_comparison)
 - [worth_buying](#worth_buying)
@@ -15,10 +17,10 @@
 | 항목 | 값 |
 | :--- | :--- |
 | File | `data/decathlon.sqlite`. git에는 넣지 않는다 |
-| 정의 | `src/duoc_hoi/decathlon/scrape.py`의 `PRODUCT_DDL`, `FX_RATE_DDL`, `VIEWS_DDL`, `CATALOG_DDL`(`SCHEMA`) |
+| 정의 | `src/duoc_hoi/decathlon/scrape.py`의 `SCHEMA` |
 | 생성 | `store()`. 수집 실행이 두 나라 수집을 모두 마친 뒤에만 불린다 |
 | View | 실행마다 지우고 다시 만든다 |
-| 행 | 실행마다 `product`과 `catalog`은 교체하고, `fx_rate`는 KST `rate_date` 기준 upsert로 이전 날짜 이력을 유지한다 |
+| 행 | 실행마다 `product`, `product_image`, `product_review`, `catalog`를 교체하고, `fx_rate`는 KST `rate_date` 기준으로 갱신해 이전 날짜 이력을 유지한다 |
 
 ## 구조
 
@@ -32,11 +34,13 @@ graph TD
   K --> T
 ```
 
-Table은 3개이고 나머지는 view다.
+테이블은 5개이고 비교 view는 3개다.
 
 | 이름 | 종류 | 내용 |
 | :--- | :--- | :--- |
 | `product` | table | 나라별 상품 |
+| `product_image` | table | 나라별 대표 이미지 URL |
+| `product_review` | table | 나라별 사이트의 평균 별점과 리뷰 수 |
 | `fx_rate` | table | 일 단위(KST) 환율 이력(전체 약 166개 통화 JSON) |
 | `catalog` | table | 웹 조회용 사전 계산 표(현지 통화·`vn_kr_ratio`·정렬 인덱스 3개) |
 | `price_comparison` | view | 같은 제품의 두 나라 가격 |
@@ -62,6 +66,27 @@ Table은 3개이고 나머지는 view다.
 | `discount_amount` | REAL | `price_before_discount - price`. 소수 둘째 자리에서 반올림 |
 | `discount_pct` | REAL | 할인율. 퍼센트 값 (예: `20.1`). 할인이 없으면 `0.0` |
 | `availability` | TEXT | `Available`, `Partially Available`, `Unavailable` 중 하나 |
+
+## product_image
+
+기본 키는 `(country, model_id)`다.
+
+| Column | Type | 내용 |
+| :--- | :--- | :--- |
+| `country` | TEXT | `KR` 또는 `VN` |
+| `model_id` | TEXT | 데카트론 모델 ID |
+| `image_url` | TEXT | 상품 검색 응답의 대표 이미지 URL |
+
+## product_review
+
+기본 키는 `(country, model_id)`다. 별점과 리뷰 수가 유효한 상품만 저장한다. 국가 코드는 검색 결과를 받은 사이트를 나타낸다.
+
+| Column | Type | 내용 |
+| :--- | :--- | :--- |
+| `country` | TEXT | `KR` 또는 `VN` |
+| `model_id` | TEXT | 데카트론 모델 ID |
+| `rating` | REAL | 사이트가 제공한 평균 별점 |
+| `review_count` | INTEGER | 사이트가 제공한 리뷰 수 |
 
 ## fx_rate
 

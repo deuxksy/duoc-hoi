@@ -1,5 +1,8 @@
 const pageSize = 25;
 const cacheTtlSeconds = 604_800;
+const renderVersion = 16;
+const runningBrands = ["KIPRUN", "KALENJI", "EVADICT"];
+const vietnamPriceSort = { label: "베트남 가격 낮은 순", order: "vn_price IS NULL, vn_price, model_id" };
 const tabs = {
   all: {
     label: "전체 비교",
@@ -7,6 +10,7 @@ const tabs = {
     filter: "",
     searchCols: "COALESCE(kr_name, '') || ' ' || COALESCE(vn_name, '')",
     order: "brand, display_name, model_id",
+    sortLabel: "브랜드·상품명순",
   },
   deals: {
     label: "구매 추천",
@@ -15,6 +19,7 @@ const tabs = {
     dealsRange: true,
     searchCols: "kr_name",
     order: "vn_kr_ratio ASC, model_id",
+    sortLabel: "할인율 높은 순",
   },
   vietnam: {
     label: "한국 미판매",
@@ -22,10 +27,13 @@ const tabs = {
     filter: "is_korea_absent = 1",
     searchCols: "vn_name",
     order: "brand, vn_name, model_id",
+    sortLabel: "브랜드·상품명순",
   },
 };
 
 const number = new Intl.NumberFormat("ko-KR", { maximumFractionDigits: 0 });
+const ratingNumber = new Intl.NumberFormat("ko-KR", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const nameSegments = new Intl.Segmenter("ko-KR", { granularity: "grapheme" });
 const date = new Intl.DateTimeFormat("ko-KR", {
   dateStyle: "medium", timeStyle: "short", timeZone: "Asia/Seoul",
 });
@@ -40,19 +48,55 @@ function price(value, unit, url) {
   if (value == null) return '<span class="muted">—</span>';
   const amount = `${number.format(value)} ${unit}`;
   if (!/^https?:\/\//i.test(url ?? "")) return amount;
-  return `<a href="${escape(url)}" target="_blank" rel="noopener noreferrer">${amount}<span aria-hidden="true"> ↗</span></a>`;
+  return `<a href="${escape(url)}" target="_blank" rel="noopener noreferrer">${amount}<span class="price-link-arrow" aria-hidden="true"> ↗</span></a>`;
 }
 
 function thumbnail(row) {
   const url = [row.kr_image_url, row.vn_image_url].find((value) => /^https:\/\//i.test(value ?? ""));
-  return url ? `<img class="product-image" src="${escape(url)}" alt="" width="56" height="56" loading="lazy">` : "";
+  return url ? `<img class="product-image" src="${escape(url)}" alt="" width="80" height="80" loading="lazy">` : "";
 }
 
-function link(tab, query, page = 1) {
+function productName(row) {
+  const name = String(row.name || row.model_id);
+  const characters = Array.from(nameSegments.segment(name), ({ segment }) => segment);
+  if (characters.length <= 15) return `<strong class="product-name">${escape(name)}</strong>`;
+  const shortName = characters.slice(0, 15).join("").trimEnd();
+  return `<strong class="product-name" title="${escape(name)}"><span class="product-name-full">${escape(name)}</span><span class="product-name-short" aria-hidden="true">${escape(shortName)}...</span></strong>`;
+}
+
+function ratings(row, tab) {
+  const labels = [
+    ["🇰🇷", "한국", row.kr_rating, row.kr_review_count, tab !== "vietnam"],
+    ["🇻🇳", "베트남", row.vn_rating, row.vn_review_count, tab !== "deals"],
+  ].filter(([, , rating, count, visible]) => visible && Number.isFinite(rating) && count > 0);
+  if (!labels.length) return "";
+  return `<small class="product-ratings">${labels.map(([flag, country, rating, count]) =>
+    `<span><span role="img" aria-label="${country}">${flag}</span> ${ratingNumber.format(rating)}(${number.format(count)})</span>`
+  ).join(" ")}</small>`;
+}
+
+function catalogParams({ tab, query, brand, sort, page = 1 }) {
   const params = new URLSearchParams({ tab });
   if (query) params.set("q", query);
+  if (brand) params.set("brand", brand);
+  if (sort) params.set("sort", sort);
   if (page > 1) params.set("page", page);
-  return `/?${escape(params.toString())}`;
+  return params;
+}
+
+function link(state) {
+  return `/?${escape(catalogParams(state).toString())}`;
+}
+
+function sortOptions(tab) {
+  const options = { "": { label: tabs[tab].sortLabel, order: tabs[tab].order } };
+  if (tab === "deals") options.savings = { label: "절감액 큰 순" };
+  options.price = vietnamPriceSort;
+  return options;
+}
+
+function option(value, label, selected) {
+  return `<option value="${escape(value)}"${value === selected ? " selected" : ""}>${escape(label)}</option>`;
 }
 
 function formatTime(label, iso) {
@@ -85,7 +129,15 @@ function enrich(row, rate) {
   };
 }
 
-function render({ tab, query, page, rows = [], fxCapturedAt, productCapturedAt, failed }) {
+function priceDifference(percent) {
+  if (percent == null) return "";
+  if (percent === 0) return "<small>0%</small>";
+  const [symbol, label, direction] = percent > 0 ? ["▼", "저렴", "down"] : ["▲", "비쌈", "up"];
+  const amount = Math.abs(percent);
+  return `<small aria-label="${amount}% ${label}"><span class="price-arrow-${direction}" aria-hidden="true">${symbol}</span> ${amount}%</small>`;
+}
+
+function render({ tab, query, page, brand = "", sort = "", brands = [], rows = [], fxCapturedAt, productCapturedAt, failed }) {
   const deals = tab === "deals";
   const hasNext = rows.length > pageSize;
   return `<!doctype html>
@@ -94,7 +146,7 @@ function render({ tab, query, page, rows = [], fxCapturedAt, productCapturedAt, 
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>득템 | 데카트론 가격 비교</title>
-<link rel="stylesheet" href="/style.css">
+<link rel="stylesheet" href="/style.css?v=${renderVersion}">
 </head>
 <body>
 <main>
@@ -105,29 +157,31 @@ function render({ tab, query, page, rows = [], fxCapturedAt, productCapturedAt, 
 <section class="catalog" aria-label="상품 목록">
   <div class="toolbar">
     <nav aria-label="상품 분류">${Object.entries(tabs).map(([key, item]) =>
-      `<a href="${link(key, query)}"${key === tab ? ' aria-current="page"' : ""}>${item.label}</a>`).join("")}</nav>
+      `<a href="${link({ tab: key, query, brand, sort: key === tab ? sort : "" })}"${key === tab ? ' aria-current="page"' : ""}>${item.label}</a>`).join("")}</nav>
     <form action="/" role="search">
       <input type="hidden" name="tab" value="${tab}">
+      <select name="brand" aria-label="브랜드">${option("", "브랜드 전체", brand)}${brands.map((name) => option(name, name, brand)).join("")}</select>
+      <select name="sort" aria-label="정렬">${Object.entries(sortOptions(tab)).map(([key, item]) => option(key, item.label, sort)).join("")}</select>
       <input type="search" name="q" aria-label="상품명, 브랜드, 모델 ID 검색" placeholder="상품명, 브랜드, 모델 ID" maxlength="100" value="${escape(query)}">
-      <button>검색</button>
+      <button aria-label="검색">🔍</button>
     </form>
   </div>
   ${failed ? '<p class="message" role="alert">상품을 불러오지 못했습니다. 잠시 후 다시 시도해 주세요.</p>' :
     rows.length === 0 ? '<p class="message">표시할 상품이 없습니다.</p>' : `
     <table aria-label="${tabs[tab].label}">
-      <thead><tr><th scope="col">상품</th><th scope="col">한국 판매가</th><th scope="col">베트남 판매가</th>${deals ? '<th scope="col">절감액</th>' : ""}</tr></thead>
+      <thead><tr><th scope="col" aria-label="상품">📦</th><th scope="col" aria-label="한국 판매가">🇰🇷</th><th scope="col" aria-label="베트남 판매가">🇻🇳</th>${deals ? '<th scope="col" aria-label="절감액">💵</th>' : ""}</tr></thead>
       <tbody>${rows.slice(0, pageSize).map((row) => `
         <tr>
-          <td class="product"><div class="product-details">${thumbnail(row)}<div><strong>${escape(row.name || row.model_id)}</strong><small>${escape(row.brand ? `${row.brand} · ` : "")}${escape(row.model_id)}</small></div></div></td>
-          <td data-label="한국 판매가">${price(row.kr_price, "원", row.kr_url)}</td>
-          <td data-label="베트남 판매가">${price(row.vn_price, "₫", row.vn_url)}${row.vn_price_krw == null ? "" : `<small>약 ${price(row.vn_price_krw, "원")}</small>`}</td>
-          ${deals ? `<td data-label="절감액"><strong class="discount">${price(row.krw_saved, "원")}</strong><small>${escape(row.cheaper_pct)}% 저렴</small></td>` : ""}
+          <td class="product"><div class="product-details">${thumbnail(row)}<div>${productName(row)}<small>${escape(row.brand ? `${row.brand} · ` : "")}${escape(row.model_id)}</small>${ratings(row, tab)}</div></div></td>
+          <td data-label="🇰🇷">${price(row.kr_price, "₩", row.kr_url)}</td>
+          <td data-label="🇻🇳">${row.vn_price_krw == null ? price(null, "₩") : `약 ${price(row.vn_price_krw, "₩", row.vn_url)}<small class="local-price">${price(row.vn_price, "₫")}</small>`}</td>
+          ${deals ? `<td data-label="💵"><strong class="discount">${price(row.krw_saved, "₩")}</strong>${priceDifference(row.cheaper_pct)}</td>` : ""}
         </tr>`).join("")}</tbody>
     </table>`}
   ${!failed && (page > 1 || hasNext) ? `<nav class="pagination" aria-label="페이지 이동">
-    ${page > 1 ? `<a href="${link(tab, query, page - 1)}">← 이전</a>` : ""}
+    ${page > 1 ? `<a href="${link({ tab, query, brand, sort, page: page - 1 })}">← 이전</a>` : ""}
     <span>${page} 페이지</span>
-    ${hasNext ? `<a href="${link(tab, query, page + 1)}">다음 →</a>` : ""}
+    ${hasNext ? `<a href="${link({ tab, query, brand, sort, page: page + 1 })}">다음 →</a>` : ""}
   </nav>` : ""}
 </section>
 <footer class="credit"><a href="https://www.exchangerate-api.com" target="_blank" rel="noopener noreferrer">Rates By Exchange Rate API</a></footer>
@@ -136,12 +190,10 @@ function render({ tab, query, page, rows = [], fxCapturedAt, productCapturedAt, 
 </html>`;
 }
 
-function cacheKey(requestUrl, { tab, query, page, version }) {
+function cacheKey(requestUrl, state, version) {
   const url = new URL("/", requestUrl);
-  url.searchParams.set("tab", tab);
-  if (query) url.searchParams.set("q", query);
-  if (page > 1) url.searchParams.set("page", page);
-  url.searchParams.set("v", `2_${version}`);
+  url.search = catalogParams(state).toString();
+  url.searchParams.set("v", `${renderVersion}_${version}`);
   return new Request(url.toString(), { method: "GET" });
 }
 
@@ -152,21 +204,27 @@ export async function onRequestGet({ request, env, waitUntil }) {
   const query = (params.get("q") ?? "").trim().slice(0, 100);
   const requestedPage = Number(params.get("page"));
   const page = Number.isInteger(requestedPage) && requestedPage > 0 && requestedPage <= 10_000 ? requestedPage : 1;
-  const { nameCol, filter, dealsRange, searchCols, order } = tabs[tab];
+  const { nameCol, filter, dealsRange, searchCols } = tabs[tab];
+  const sorts = sortOptions(tab);
+  const requestedSort = params.get("sort") ?? "";
+  const sort = Object.hasOwn(sorts, requestedSort) ? requestedSort : "";
+  const requestedBrand = (params.get("brand") ?? "").trim().slice(0, 100);
   const offset = (page - 1) * pageSize;
 
   let fx;
   let productCapturedAt;
   let hasImages;
+  let hasReviews;
   try {
-    const [fxRes, prodRes, imageRes] = await env.DB.batch([
+    const [fxRes, prodRes, tableRes] = await env.DB.batch([
       env.DB.prepare("SELECT captured_at, rates_json FROM fx_rate ORDER BY rate_date DESC LIMIT 1"),
       env.DB.prepare("SELECT captured_at FROM product LIMIT 1"),
-      env.DB.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'product_image'"),
+      env.DB.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name IN ('product_image', 'product_review')"),
     ]);
     fx = fxRes.results[0] ?? null;
     productCapturedAt = prodRes.results[0]?.captured_at ?? null;
-    hasImages = imageRes.results.length > 0;
+    hasImages = tableRes.results.some((row) => row.name === "product_image");
+    hasReviews = tableRes.results.some((row) => row.name === "product_review");
   } catch (error) {
     console.error("D1 version query failed", error);
     return new Response(render({ tab, query, page, failed: true }), {
@@ -192,7 +250,8 @@ export async function onRequestGet({ request, env, waitUntil }) {
 
   const version = productCapturedAt ? `${productCapturedAt}_${fx.captured_at}` : fx.captured_at;
   const cache = typeof caches !== "undefined" ? caches.default : null;
-  const key = cache ? cacheKey(request.url, { tab, query, page, version }) : null;
+  const state = { tab, query, brand: requestedBrand, sort, page };
+  const key = cache ? cacheKey(request.url, state, version) : null;
 
   if (key) {
     try {
@@ -203,7 +262,7 @@ export async function onRequestGet({ request, env, waitUntil }) {
     }
   }
 
-  const result = { tab, query, page, fxCapturedAt: fx.captured_at, productCapturedAt };
+  const result = { ...state, fxCapturedAt: fx.captured_at, productCapturedAt };
   const conditions = [];
   const bindings = [];
   if (dealsRange) {
@@ -212,6 +271,27 @@ export async function onRequestGet({ request, env, waitUntil }) {
   } else if (filter) {
     conditions.push(filter);
   }
+  const brandWhere = conditions.length ? `WHERE ${conditions.join(" AND ")}` : "";
+  try {
+    const brandsStmt = env.DB.prepare(`SELECT DISTINCT brand FROM catalog ${brandWhere} ORDER BY brand`);
+    const brands = await (bindings.length ? brandsStmt.bind(...bindings) : brandsStmt).all();
+    const available = brands.results.map((row) => row.brand).filter(Boolean);
+    result.brands = [
+      ...runningBrands.filter((name) => available.includes(name)),
+      ...available.filter((name) => !runningBrands.includes(name)),
+    ];
+    result.brand = available.includes(requestedBrand) ? requestedBrand : "";
+  } catch (error) {
+    console.error("D1 brand query failed", error);
+    return new Response(render({ ...result, failed: true }), {
+      status: 503,
+      headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" },
+    });
+  }
+  if (result.brand) {
+    bindings.push(result.brand);
+    conditions.push(`brand = ?${bindings.length}`);
+  }
   if (query) {
     const pattern = `%${query.replace(/[!%_]/g, "!$&")}%`;
     const pIdx = bindings.length + 1;
@@ -219,6 +299,11 @@ export async function onRequestGet({ request, env, waitUntil }) {
     bindings.push(pattern);
   }
   const where = conditions.length ? `WHERE ${conditions.join(" AND ")}` : "";
+  let order = sorts[sort].order;
+  if (sort === "savings") {
+    bindings.push(rate);
+    order = `(kr_price - vn_price * ?${bindings.length}) DESC, model_id`;
+  }
   const limitIdx = bindings.length + 1;
   const offsetIdx = bindings.length + 2;
   bindings.push(pageSize + 1, offset);
@@ -226,8 +311,12 @@ export async function onRequestGet({ request, env, waitUntil }) {
   const imageColumns = hasImages ? `,
     (SELECT image_url FROM product_image WHERE country = 'KR' AND model_id = catalog.model_id) AS kr_image_url,
     (SELECT image_url FROM product_image WHERE country = 'VN' AND model_id = catalog.model_id) AS vn_image_url` : "";
+  const reviewColumns = hasReviews ? ["KR", "VN"].map((country) => `,
+    (SELECT rating FROM product_review WHERE country = '${country}' AND model_id = catalog.model_id) AS ${country.toLowerCase()}_rating,
+    (SELECT review_count FROM product_review WHERE country = '${country}' AND model_id = catalog.model_id) AS ${country.toLowerCase()}_review_count`
+  ).join("") : "";
   const productsStmt = env.DB.prepare(`
-    SELECT model_id, brand, ${nameCol} AS name, kr_price, kr_url, vn_price, vn_url${imageColumns}
+    SELECT model_id, brand, ${nameCol} AS name, kr_price, kr_url, vn_price, vn_url${imageColumns}${reviewColumns}
     FROM catalog
     ${where}
     ORDER BY ${order} LIMIT ?${limitIdx} OFFSET ?${offsetIdx}

@@ -10,7 +10,7 @@
 
 ## Reference
 
-- [DB 스키마](./reference/schema.md) — `product`, `fx_rate`, `catalog` table과 비교 view 3개
+- [DB 스키마](./reference/schema.md) — 상품·이미지·별점·환율·카탈로그 테이블과 비교 view 사양
 
 ## Explanation
 

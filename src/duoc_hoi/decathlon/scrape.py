@@ -47,8 +47,12 @@ COLUMNS = [
     "discount_pct",
     "availability",
 ]
-ATTRIBUTES = ["modelId", "superModelId", "brand", "price", "priceBeforeDiscount", "percentage", "currency", "availability", "smallUrl"]
+ATTRIBUTES = [
+    "modelId", "superModelId", "brand", "price", "priceBeforeDiscount", "percentage",
+    "currency", "availability", "smallUrl", "rating", "count",
+]
 PRODUCT_IMAGE_COLUMNS = ["country", "model_id", "image_url"]
+PRODUCT_REVIEW_COLUMNS = ["country", "model_id", "rating", "review_count"]
 CATALOG_COLUMNS = [
     "model_id",
     "brand",
@@ -95,6 +99,16 @@ CREATE TABLE IF NOT EXISTS product_image (
     country   TEXT NOT NULL,
     model_id  TEXT NOT NULL,
     image_url TEXT NOT NULL,
+    PRIMARY KEY (country, model_id)
+);
+"""
+
+PRODUCT_REVIEW_DDL = """
+CREATE TABLE IF NOT EXISTS product_review (
+    country      TEXT NOT NULL,
+    model_id     TEXT NOT NULL,
+    rating       REAL NOT NULL,
+    review_count INTEGER NOT NULL,
     PRIMARY KEY (country, model_id)
 );
 """
@@ -207,7 +221,7 @@ CREATE INDEX IF NOT EXISTS idx_catalog_vietnam
     WHERE is_korea_absent = 1;
 """
 
-SCHEMA = "\n".join((PRODUCT_DDL, PRODUCT_IMAGE_DDL, FX_RATE_DDL, VIEWS_DDL, CATALOG_DDL))
+SCHEMA = "\n".join((PRODUCT_DDL, PRODUCT_IMAGE_DDL, PRODUCT_REVIEW_DDL, FX_RATE_DDL, VIEWS_DDL, CATALOG_DDL))
 
 POPULATE_CATALOG = """
 INSERT INTO catalog (
@@ -327,6 +341,8 @@ def to_product(hit: dict, cfg: SiteConfig, captured_at: str) -> dict:
         "discount_pct": hit.get("percentage") or 0.0,
         "availability": hit.get("availability"),
         "image_url": hit.get("smallUrl") or None,
+        "rating": hit.get("rating"),
+        "review_count": hit.get("count"),
     }
 
 
@@ -412,6 +428,16 @@ def store(db_path: Path, rows: list[dict], rates: dict) -> None:
         conn.executemany(
             "INSERT INTO product_image (country, model_id, image_url) VALUES (?, ?, ?)",
             [(row["country"], row["model_id"], row["image_url"]) for row in rows if row.get("image_url")],
+        )
+        conn.execute("DELETE FROM product_review")
+        conn.executemany(
+            "INSERT INTO product_review (country, model_id, rating, review_count) VALUES (?, ?, ?, ?)",
+            [
+                (row["country"], row["model_id"], row["rating"], row["review_count"])
+                for row in rows
+                if type(row.get("rating")) in (int, float) and 0 < row["rating"] <= 5
+                and type(row.get("review_count")) is int and row["review_count"] > 0
+            ],
         )
         conn.execute(
             "INSERT INTO fx_rate (rate_date, captured_at, rates_json) VALUES (?, ?, ?) "

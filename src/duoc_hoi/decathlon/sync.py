@@ -17,6 +17,8 @@ from .scrape import (
     PRODUCT_DDL,
     PRODUCT_IMAGE_COLUMNS,
     PRODUCT_IMAGE_DDL,
+    PRODUCT_REVIEW_COLUMNS,
+    PRODUCT_REVIEW_DDL,
     SCHEMA,
     VIEWS_DDL,
 )
@@ -73,7 +75,7 @@ def build_push_sql(
     if fx_state not in {"current", "legacy", "missing"}:
         raise ValueError(f"Unknown fx_state: {fx_state}")
 
-    parts = [PRODUCT_DDL.strip(), PRODUCT_IMAGE_DDL.strip()]
+    parts = [PRODUCT_DDL.strip(), PRODUCT_IMAGE_DDL.strip(), PRODUCT_REVIEW_DDL.strip()]
     if fx_state == "legacy":
         parts.extend(
             [
@@ -101,10 +103,11 @@ def build_push_sql(
     catalog_rows = conn.execute(f"SELECT {', '.join(CATALOG_COLUMNS)} FROM catalog ORDER BY model_id").fetchall()
     parts.extend(batched_inserts("product", COLUMNS, product_rows, batch_size))
     parts.extend(batched_inserts("catalog", CATALOG_COLUMNS, catalog_rows, batch_size))
-    parts.append("DELETE FROM product_image;")
-    if conn.execute("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'product_image'").fetchone():
-        image_rows = conn.execute("SELECT country, model_id, image_url FROM product_image ORDER BY country, model_id").fetchall()
-        parts.extend(batched_inserts("product_image", PRODUCT_IMAGE_COLUMNS, image_rows, batch_size))
+    for table, columns in (("product_image", PRODUCT_IMAGE_COLUMNS), ("product_review", PRODUCT_REVIEW_COLUMNS)):
+        parts.append(f"DELETE FROM {table};")
+        if conn.execute("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = ?", (table,)).fetchone():
+            rows = conn.execute(f"SELECT {', '.join(columns)} FROM {table} ORDER BY country, model_id").fetchall()
+            parts.extend(batched_inserts(table, columns, rows, batch_size))
     return "\n\n".join(parts) + "\n"
 
 

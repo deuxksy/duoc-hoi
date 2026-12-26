@@ -24,7 +24,7 @@ mise run start
 | `mise run setup` | 수집 실행 전에 Python 패키지만 설치 |
 | `mise run backup` | 현재 SQLite DB의 스냅샷을 `data/backups/`에 저장 |
 | `mise run pull-fx` | D1 `fx_rate` 일별 환율 이력을 로컬 SQLite로 병합 |
-| `mise run push-catalog` | 로컬 `product`·`catalog`·view를 D1에 반영 (`fx_rate` 보존) |
+| `mise run push-catalog` | 로컬 상품·이미지·별점·카탈로그·비교 view를 D1에 반영 (`fx_rate` 보존) |
 | `mise run deploy-web` | `web/` Cloudflare Pages 프로덕션 배포 |
 | `mise run deploy-fx` | `worker/` 매일 KST 06:00 환율 Cron Worker 배포 |
 | `mise run test` | 브라우저와 네트워크 없이 단위 테스트 실행 |
@@ -54,7 +54,7 @@ LIMIT 10;"
 ### Reference
 - [프로젝트 문서 허브](./docs/README.md) - `docs/` 하위 디렉터리 안내
 - [OKF 문서 인덱스](./docs/okf/README.md) - Diátaxis 4분면 전체 문서 색인
-- [DB 스키마](./docs/okf/reference/schema.md) - `product`, `fx_rate`, `catalog` 테이블과 비교 view 3개 사양
+- [DB 스키마](./docs/okf/reference/schema.md) - 상품·이미지·별점·환율·카탈로그 테이블과 비교 view 사양
 
 ### Explanation
 - [시스템 아키텍처](./docs/okf/explanation/architecture.md) - 로컬 수집 → D1 → 환율 Cron Worker → Pages + Cache API 구조

@@ -48,6 +48,29 @@ class SqlLiteralTest(unittest.TestCase):
 
 
 class BuildPushSqlTest(unittest.TestCase):
+    def test_sync_keeps_ratings_by_country_and_removes_old_ratings(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "catalog.sqlite"
+            rates = {"captured_at": "2026-12-20T04:00:00+09:00", "rates": {"USD": 1, "KRW": 1000, "VND": 10000}}
+            rows = [
+                scrape.to_product(
+                    {"modelId": "m1", "price": 1000, "currency": currency, "rating": rating, "count": count},
+                    scrape.SiteConfig(country, lang, "https://example.test", "", "", ""),
+                    rates["captured_at"],
+                )
+                for country, lang, currency, rating, count in [("KR", "ko", "KRW", 4.81, 1908), ("VN", "en", "VND", 4.78, 13248)]
+            ]
+            with sqlite3.connect(path) as source, sqlite3.connect(":memory:") as remote:
+                remote.executescript(scrape.PRODUCT_DDL)
+                self.assertEqual([(row["rating"], row["review_count"]) for row in rows], [(4.81, 1908), (4.78, 13248)])
+                scrape.store(path, rows, rates)
+                remote.executescript(sync.build_push_sql(source, fx_state="missing"))
+                self.assertEqual(remote.execute("SELECT country, rating, review_count FROM product_review ORDER BY country").fetchall(),
+                                 [("KR", 4.81, 1908), ("VN", 4.78, 13248)])
+                scrape.store(path, [product("VN", "m1", 1000)], rates)
+                remote.executescript(sync.build_push_sql(source))
+                self.assertEqual(remote.execute("SELECT COUNT(*) FROM product_review").fetchone()[0], 0)
+
     def test_sync_keeps_one_image_per_country_for_the_same_model(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "catalog.sqlite"

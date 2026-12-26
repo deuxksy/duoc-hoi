@@ -24,11 +24,11 @@ graph TB
 
         FXAPI -->|"166개 통화 JSON"| CRON
         CRON -->|"일 단위 INSERT (하루 1줄)"| D1
-        WEB <-->|"1) 환율·상품 시각 및 이미지 테이블 확인 / 3) MISS 시 catalog와 이미지 조회"| D1
+        WEB <-->|"1) 환율·상품 시각 및 보조 테이블 확인 / 3) MISS 시 브랜드·상품·이미지·별점 조회"| D1
         WEB <-->|"2) v=렌더링버전+상품시각+환율시각 키 (HIT 시 즉시 반환)"| CACHE
     end
 
-    SQLITE -.->|"Push: product · product_image · catalog · view (mise run push-catalog)"| D1
+    SQLITE -.->|"Push: 상품·이미지·별점·카탈로그·비교 view"| D1
     D1 -.->|"Pull: fx_rate 이력 (mise run pull-fx)"| SQLITE
     USER["사용자 브라우저"] <-->|"HTML (브라우저 1분 캐시)"| WEB
 ```
@@ -57,6 +57,7 @@ graph LR
 | :--- | :--- | :--- |
 | `product` | 국가와 모델 ID `(country, model_id)` | 각 나라에서 수집한 상품명, 현지 가격, 판매 상태를 보관합니다. |
 | `product_image` | 국가와 모델 ID `(country, model_id)` | 각 나라의 대표 이미지 URL을 보관합니다. |
+| `product_review` | 국가와 모델 ID `(country, model_id)` | 각 데카트론 사이트의 평균 별점과 리뷰 수를 보관합니다. |
 | `catalog` | 모델 ID `model_id` | 양국 상품을 한 행에 묶고 전체 비교, 구매 추천, 한국 미판매 목록을 조회할 기준을 제공합니다. |
 
 예를 들어 같은 모델이 두 나라에서 판매되면 `product`에 한국 행과 베트남 행이 각각 생기고, `catalog`에는 두 나라의 가격을 담은 비교 행 하나가 생깁니다. `model_id`는 색상까지 같은 모델을 식별하며, `super_model_id`는 색상이 다른 모델을 같은 제품군으로 묶습니다.
@@ -84,7 +85,7 @@ sequenceDiagram
     User->>Web: GET /?tab=deals
     Web->>D1: 최신 환율, 상품 수집 시각, 이미지 테이블 유무 조회
     D1-->>Web: 환율, 상품 수집 시각, 이미지 테이블 유무
-    Web->>Cache: 캐시 조회 (key: tab + q + page + v=렌더링버전+상품시각+환율시각)
+    Web->>Cache: 캐시 조회 (탭 + 검색어 + 브랜드 + 정렬 + 페이지 + 버전)
 
     alt 캐시 HIT (상품·환율 시각 동일)
         Cache-->>Web: 저장된 HTML
@@ -145,6 +146,6 @@ erDiagram
   - `fx_rate`: D1이 원본 → `duoc-hoi-fx` Cron Worker가 매일 KST 06:00에 기록하고, `mise run pull-fx`로 로컬에 내려받아 병합합니다.
 - **`catalog`에 환산 금액 대신 `vn_kr_ratio`만 저장**: 환율이 바뀌어도 `catalog` 8,500여 행을 다시 계산·저장할 필요가 없습니다. `fx_rate` 1줄만 갱신하면 되고, 웹은 화면에 표시할 25건만 최신 환율로 계산합니다.
 - **D1 사용량 최소화**:
-  - 캐시 HIT는 저장된 HTML을 반환합니다. 렌더링 버전, 상품 수집 시각, 환율 시각이 캐시 키를 결정합니다.
-  - 캐시 MISS (일반 페이징): `catalog` 정렬/부분 인덱스(`idx_catalog_all`, `idx_catalog_deals`, `idx_catalog_vietnam`)로 페이지를 조회하고 국가별 이미지 URL을 함께 가져옵니다
+  - 캐시 HIT는 저장된 HTML을 반환합니다. 탭, 검색어, 브랜드, 정렬, 페이지에 렌더링 버전과 상품·환율 시각을 더해 캐시 키를 구성합니다.
+  - 캐시 MISS에서는 탭에 해당하는 브랜드 목록을 조회하고, 선택한 브랜드와 정렬을 적용해 상품 페이지와 국가별 이미지·별점을 가져옵니다.
   - 일일 환율 Cron: 매일 KST 06:00(`0 21 * * *` UTC) `fx_rate` **1행 upsert** (전체 166개 통화 `rates_json` 이력 보존)
