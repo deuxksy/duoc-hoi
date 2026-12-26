@@ -34,6 +34,7 @@ button { border: 1px solid var(--accent); background: var(--accent); color: #fff
 table { width: 100%; border-collapse: collapse; }
 th, td { padding: 13px 20px; border-top: 1px solid var(--line); vertical-align: middle; text-align: left; }
 th { font-size: .83rem; background: #f4f8f6; color: var(--muted); }
+thead th { text-align: center; }
 td:not(:first-child) { white-space: nowrap; font-variant-numeric: tabular-nums; }
 .product-details { display: flex; align-items: center; gap: 12px; }
 .product-image { flex-shrink: 0; object-fit: contain; }
@@ -65,7 +66,7 @@ small, .muted { color: var(--muted); }
   .product-name-full { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
   .product-name-short { display: inline; }
   td[data-label] { flex: 1 0 auto; font-size: clamp(.72rem, 3.2vw, .875rem); }
-  td[data-label]::before { content: attr(data-label); margin-right: 3px; }
+  td[data-label]::before { content: attr(data-label); display: block; text-align: center; }
   td[data-label] small { display: inline; margin-left: 3px; }
   td[data-label] .local-price, .price-link-arrow { display: none; }
   @media (max-width: 360px) {
