@@ -99,7 +99,7 @@ run = 'uv run --locked --python "$(mise which python)" python -m duoc_hoi.decath
 
 [tasks.420-push-catalog]
 alias = "push-catalog"
-description = "로컬 product·catalog·view를 D1에 반영 (fx_rate 이력 보존)"
+description = "로컬 상품·이미지·별점·카탈로그·비교 view를 D1에 반영 (fx_rate 이력 보존)"
 run = 'uv run --locked --python "$(mise which python)" python -m duoc_hoi.decathlon.sync push-catalog'
 
 [tasks.470-deploy-web]
