@@ -33,6 +33,8 @@ table { width: 100%; border-collapse: collapse; }
 th, td { padding: 13px 20px; border-top: 1px solid var(--line); vertical-align: middle; text-align: left; }
 th { font-size: .83rem; background: #f4f8f6; color: var(--muted); }
 td:not(:first-child) { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.product-details { display: flex; align-items: center; gap: 12px; }
+.product-image { flex-shrink: 0; object-fit: contain; }
 tbody tr:hover { background: #f8fbfa; }
 small { display: block; margin-top: 2px; }
 small, .muted { color: var(--muted); }

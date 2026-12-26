@@ -305,6 +305,14 @@ class CollectTest(unittest.TestCase):
 
 
 class ToProductTest(unittest.TestCase):
+    def test_uses_primary_thumbnail(self):
+        primary = "https://contents.mediadecathlon.com/primary.jpg"
+        item = {**HIT, "smallUrl": primary, "otherImages": ["https://contents.mediadecathlon.com/other.jpg"]}
+        for value, expected in [(primary, primary), ("", None), (None, None)]:
+            with self.subTest(value=value):
+                row = scrape.to_product({**item, "smallUrl": value}, site_config(), "2026-12-20T01:30:00+09:00")
+                self.assertEqual(row["image_url"], expected)
+
     def test_records_local_amounts_including_discount_amount(self):
         row = scrape.to_product(HIT, site_config(), "2026-12-20T01:30:00+09:00")
 

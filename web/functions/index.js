@@ -43,6 +43,11 @@ function price(value, unit, url) {
   return `<a href="${escape(url)}" target="_blank" rel="noopener noreferrer">${amount}<span aria-hidden="true"> ↗</span></a>`;
 }
 
+function thumbnail(row) {
+  const url = [row.kr_image_url, row.vn_image_url].find((value) => /^https:\/\//i.test(value ?? ""));
+  return url ? `<img class="product-image" src="${escape(url)}" alt="" width="56" height="56" loading="lazy">` : "";
+}
+
 function link(tab, query, page = 1) {
   const params = new URLSearchParams({ tab });
   if (query) params.set("q", query);
@@ -113,7 +118,7 @@ function render({ tab, query, page, rows = [], fxCapturedAt, productCapturedAt, 
       <thead><tr><th scope="col">상품</th><th scope="col">한국 판매가</th><th scope="col">베트남 판매가</th>${deals ? '<th scope="col">절감액</th>' : ""}</tr></thead>
       <tbody>${rows.slice(0, pageSize).map((row) => `
         <tr>
-          <td class="product"><strong>${escape(row.name || row.model_id)}</strong><small>${escape(row.brand ? `${row.brand} · ` : "")}${escape(row.model_id)}</small></td>
+          <td class="product"><div class="product-details">${thumbnail(row)}<div><strong>${escape(row.name || row.model_id)}</strong><small>${escape(row.brand ? `${row.brand} · ` : "")}${escape(row.model_id)}</small></div></div></td>
           <td data-label="한국 판매가">${price(row.kr_price, "원", row.kr_url)}</td>
           <td data-label="베트남 판매가">${price(row.vn_price, "₫", row.vn_url)}${row.vn_price_krw == null ? "" : `<small>약 ${price(row.vn_price_krw, "원")}</small>`}</td>
           ${deals ? `<td data-label="절감액"><strong class="discount">${price(row.krw_saved, "원")}</strong><small>${escape(row.cheaper_pct)}% 저렴</small></td>` : ""}
@@ -136,7 +141,7 @@ function cacheKey(requestUrl, { tab, query, page, version }) {
   url.searchParams.set("tab", tab);
   if (query) url.searchParams.set("q", query);
   if (page > 1) url.searchParams.set("page", page);
-  url.searchParams.set("v", version);
+  url.searchParams.set("v", `2_${version}`);
   return new Request(url.toString(), { method: "GET" });
 }
 
@@ -152,13 +157,16 @@ export async function onRequestGet({ request, env, waitUntil }) {
 
   let fx;
   let productCapturedAt;
+  let hasImages;
   try {
-    const [fxRes, prodRes] = await env.DB.batch([
+    const [fxRes, prodRes, imageRes] = await env.DB.batch([
       env.DB.prepare("SELECT captured_at, rates_json FROM fx_rate ORDER BY rate_date DESC LIMIT 1"),
       env.DB.prepare("SELECT captured_at FROM product LIMIT 1"),
+      env.DB.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'product_image'"),
     ]);
     fx = fxRes.results[0] ?? null;
     productCapturedAt = prodRes.results[0]?.captured_at ?? null;
+    hasImages = imageRes.results.length > 0;
   } catch (error) {
     console.error("D1 version query failed", error);
     return new Response(render({ tab, query, page, failed: true }), {
@@ -215,8 +223,11 @@ export async function onRequestGet({ request, env, waitUntil }) {
   const offsetIdx = bindings.length + 2;
   bindings.push(pageSize + 1, offset);
 
+  const imageColumns = hasImages ? `,
+    (SELECT image_url FROM product_image WHERE country = 'KR' AND model_id = catalog.model_id) AS kr_image_url,
+    (SELECT image_url FROM product_image WHERE country = 'VN' AND model_id = catalog.model_id) AS vn_image_url` : "";
   const productsStmt = env.DB.prepare(`
-    SELECT model_id, brand, ${nameCol} AS name, kr_price, kr_url, vn_price, vn_url
+    SELECT model_id, brand, ${nameCol} AS name, kr_price, kr_url, vn_price, vn_url${imageColumns}
     FROM catalog
     ${where}
     ORDER BY ${order} LIMIT ?${limitIdx} OFFSET ?${offsetIdx}

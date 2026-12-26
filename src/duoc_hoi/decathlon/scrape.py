@@ -47,7 +47,8 @@ COLUMNS = [
     "discount_pct",
     "availability",
 ]
-ATTRIBUTES = ["modelId", "superModelId", "brand", "price", "priceBeforeDiscount", "percentage", "currency", "availability"]
+ATTRIBUTES = ["modelId", "superModelId", "brand", "price", "priceBeforeDiscount", "percentage", "currency", "availability", "smallUrl"]
+PRODUCT_IMAGE_COLUMNS = ["country", "model_id", "image_url"]
 CATALOG_COLUMNS = [
     "model_id",
     "brand",
@@ -86,6 +87,15 @@ CREATE TABLE IF NOT EXISTS fx_rate (
     rate_date   TEXT PRIMARY KEY,
     captured_at TEXT NOT NULL,
     rates_json  TEXT NOT NULL
+);
+"""
+
+PRODUCT_IMAGE_DDL = """
+CREATE TABLE IF NOT EXISTS product_image (
+    country   TEXT NOT NULL,
+    model_id  TEXT NOT NULL,
+    image_url TEXT NOT NULL,
+    PRIMARY KEY (country, model_id)
 );
 """
 
@@ -197,7 +207,7 @@ CREATE INDEX IF NOT EXISTS idx_catalog_vietnam
     WHERE is_korea_absent = 1;
 """
 
-SCHEMA = "\n".join((PRODUCT_DDL, FX_RATE_DDL, VIEWS_DDL, CATALOG_DDL))
+SCHEMA = "\n".join((PRODUCT_DDL, PRODUCT_IMAGE_DDL, FX_RATE_DDL, VIEWS_DDL, CATALOG_DDL))
 
 POPULATE_CATALOG = """
 INSERT INTO catalog (
@@ -316,6 +326,7 @@ def to_product(hit: dict, cfg: SiteConfig, captured_at: str) -> dict:
         "discount_amount": round(price_before_discount - price, 2),
         "discount_pct": hit.get("percentage") or 0.0,
         "availability": hit.get("availability"),
+        "image_url": hit.get("smallUrl") or None,
     }
 
 
@@ -396,6 +407,11 @@ def store(db_path: Path, rows: list[dict], rates: dict) -> None:
         conn.executemany(
             f"INSERT INTO product ({', '.join(COLUMNS)}) VALUES ({', '.join('?' * len(COLUMNS))})",
             [[row[column] for column in COLUMNS] for row in rows],
+        )
+        conn.execute("DELETE FROM product_image")
+        conn.executemany(
+            "INSERT INTO product_image (country, model_id, image_url) VALUES (?, ?, ?)",
+            [(row["country"], row["model_id"], row["image_url"]) for row in rows if row.get("image_url")],
         )
         conn.execute(
             "INSERT INTO fx_rate (rate_date, captured_at, rates_json) VALUES (?, ?, ?) "

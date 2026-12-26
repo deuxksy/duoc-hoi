@@ -48,6 +48,26 @@ class SqlLiteralTest(unittest.TestCase):
 
 
 class BuildPushSqlTest(unittest.TestCase):
+    def test_sync_keeps_one_image_per_country_for_the_same_model(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "catalog.sqlite"
+            kr = "https://contents.mediadecathlon.com/kr.jpg"
+            vn = "https://contents.mediadecathlon.com/vn.jpg"
+            rates = {"captured_at": "2026-12-20T04:00:00+09:00", "rates": {"USD": 1, "KRW": 1000, "VND": 10000}}
+            with sqlite3.connect(path) as source, sqlite3.connect(":memory:") as remote:
+                source.executescript(scrape.SCHEMA.replace(scrape.PRODUCT_IMAGE_DDL, ""))
+                remote.executescript(scrape.SCHEMA.replace(scrape.PRODUCT_IMAGE_DDL, ""))
+                remote.executescript(sync.build_push_sql(source))
+                self.assertEqual(remote.execute("SELECT COUNT(*) FROM product_image").fetchone()[0], 0)
+                rows = [{**product("KR", "m1", 1000), "image_url": kr}, {**product("VN", "m1", 1000), "image_url": vn}]
+                scrape.store(path, rows, rates)
+                remote.executescript(sync.build_push_sql(source))
+                self.assertEqual(remote.execute("SELECT country, image_url FROM product_image ORDER BY country").fetchall(),
+                                 [("KR", kr), ("VN", vn)])
+                scrape.store(path, [product("VN", "m1", 1000)], rates)
+                remote.executescript(sync.build_push_sql(source))
+                self.assertEqual(remote.execute("SELECT COUNT(*) FROM product_image").fetchone()[0], 0)
+
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
