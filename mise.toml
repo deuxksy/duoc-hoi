@@ -110,6 +110,11 @@ alias = "push-catalog"
 description = "로컬 상품·이미지·별점·카탈로그·비교 view를 D1에 반영 (fx_rate 이력 보존)"
 run = 'uv run --locked --python "$(mise which python)" python -m duoc_hoi.decathlon.sync push-catalog'
 
+[tasks.430-push-pharmacy]
+alias = "push-pharmacy"
+description = "로컬 약국 상품·페어·비교 view를 D1에 반영 (fx_rate 이력 보존)"
+run = 'uv run --locked --python "$(mise which python)" python -m duoc_hoi.pharmacy.sync push'
+
 [tasks.470-deploy-web]
 alias = "deploy-web"
 description = "web/ Cloudflare Pages 프로덕션 배포"

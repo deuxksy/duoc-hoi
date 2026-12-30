@@ -21,6 +21,7 @@
 | 로컬 DB 백업 | `mise run backup` |
 | D1 환율 이력 내려받기 | `mise run pull-fx` |
 | 로컬 상품·catalog D1 올리기 | `mise run push-catalog` |
+| 로컬 약국 상품·페어 D1 올리기 | `mise run push-pharmacy` (`-- --dry-run`으로 미리 보기) |
 | 웹(Pages) 배포 | `mise run deploy-web` |
 | 환율 Cron Worker 배포 | `mise run deploy-fx` |
 | 로컬 DB 무결성 검사 | `mise run check-db` |
