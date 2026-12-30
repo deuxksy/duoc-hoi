@@ -259,3 +259,108 @@ class LongchauCollectTest(unittest.TestCase):
 
         with self.assertRaisesRegex(RuntimeError, "Long Châu"):
             scrape.collect_longchau(fetcher, ["zzz"], "2026-12-31T10:00:00+09:00", pause=lambda seconds: None)
+
+
+def barkiri_search_html(items):
+    cards = "".join(
+        f'<a class="product-card block my-8" href="/products/{external_id}"><div><p class="mb-0.5 truncate">피부·여드름·상처</p>'
+        f'<h3 class="font-semibold text-gray-900 text-sm mb-1 truncate">{name}</h3><span class="text-lg font-bold">4,800<!-- -->원</span></div></a>'
+        for external_id, name in items
+    )
+    return f'<html><body><h1 class="sr-only">검색 결과</h1><div class="space-y-4">{cards}</div></body></html>'
+
+
+def barkiri_product_html(*, name="비판텐 연고 30g", low=9500, high=15000, brand="비판텐", url="https://barkiri.com/products/p97", single=False):
+    if single:
+        offers = {"@type": "Offer", "priceCurrency": "KRW", "price": low}
+    else:
+        offers = {"@type": "AggregateOffer", "priceCurrency": "KRW", "price": low, "lowPrice": low, "highPrice": high, "offerCount": 66}
+    data = {
+        "@context": "https://schema.org", "@type": ["Product", "Drug"], "name": name,
+        "image": "https://imagedelivery.net/x/barkiri/product/p97/w=1200", "url": url, "category": "일반의약품(OTC)",
+        "brand": {"@type": "Brand", "name": brand}, "manufacturer": {"@type": "Organization", "name": "바이엘코리아(주)"},
+        "offers": offers,
+    }
+    return f'<html><head><script type="application/ld+json">{json.dumps(data, ensure_ascii=False)}</script></head><body></body></html>'
+
+
+class BarkiriParseTest(unittest.TestCase):
+    def test_parses_search_cards(self):
+        html = barkiri_search_html([("p544", "볼타렌 에멀겔 50g"), ("p816", "비아핀 에멀젼 46.5g"), ("p544", "볼타렌 에멀겔 50g")])
+
+        self.assertEqual(scrape.parse_barkiri_search(html), [("p544", "볼타렌 에멀겔 50g"), ("p816", "비아핀 에멀젼 46.5g")])
+
+    def test_parses_product_page(self):
+        row = scrape.parse_barkiri_product(barkiri_product_html(), "https://barkiri.com/products/p97", "2026-12-31T10:00:00+09:00")
+
+        self.assertEqual(row["source"], "barkiri")
+        self.assertEqual(row["external_id"], "p97")
+        self.assertEqual(row["name"], "비판텐 연고 30g")
+        self.assertEqual((row["price"], row["price_high"]), (9500.0, 15000.0))
+        self.assertEqual((row["unit"], row["amount"], row["amount_unit"]), ("30g", 30.0, "g"))
+        self.assertEqual((row["brand"], row["category"], row["image_url"]), ("비판텐", "일반의약품(OTC)", "https://imagedelivery.net/x/barkiri/product/p97/w=1200"))
+        self.assertEqual((row["url"], row["scraped_at"]), ("https://barkiri.com/products/p97", "2026-12-31T10:00:00+09:00"))
+
+    def test_parses_single_offer_page(self):
+        # 약국이 한 곳이면 AggregateOffer 대신 Offer 하나만 온다.
+        html = barkiri_product_html(name="비스텐 연고 50g", low=6000, url="https://barkiri.com/products/p1701", single=True)
+
+        row = scrape.parse_barkiri_product(html, "https://barkiri.com/products/p1701", "2026-12-31T10:00:00+09:00")
+
+        self.assertEqual((row["price"], row["price_high"]), (6000.0, None))
+
+    def test_raises_when_price_missing(self):
+        html = barkiri_product_html(low=None, high=None)
+
+        with self.assertRaisesRegex(RuntimeError, "가격"):
+            scrape.parse_barkiri_product(html, "https://barkiri.com/products/p97", "2026-12-31T10:00:00+09:00")
+
+
+class BarkiriCollectTest(unittest.TestCase):
+    def test_searches_queries_then_fetches_each_candidate_once(self):
+        pages = {
+            "https://barkiri.com/search?term=%EB%B9%84%ED%8C%90%ED%85%90": barkiri_search_html([("p97", "비판텐 연고 30g"), ("p802", "비판텐 연고 100g")]),
+            "https://barkiri.com/products/p97": barkiri_product_html(),
+            "https://barkiri.com/products/p802": barkiri_product_html(name="비판텐 연고 100g", low=20900, high=25000, url="https://barkiri.com/products/p802"),
+            "https://barkiri.com/search?term=%ED%83%80%EC%9D%B4%EA%B1%B0%EB%B0%A4": barkiri_search_html([]),
+        }
+        fetcher = ScriptedFetcher(pages)
+        pauses, notes = [], []
+
+        rows = scrape.collect_barkiri(fetcher, ["비판텐", "타이거밤", "비판텐"], "2026-12-31T10:00:00+09:00", pause=pauses.append, report=notes.append)
+
+        self.assertEqual([row["external_id"] for row in rows], ["p97", "p802"])
+        self.assertEqual(fetcher.requests, list(pages))
+        self.assertEqual(len(pauses), 4)  # 요청마다 한 번: 검색 2 + 상품 페이지 2
+        self.assertTrue(any("타이거밤" in note and "0건" in note for note in notes), notes)
+
+    def test_fetches_only_top_five_candidates_per_query(self):
+        ids = [f"p{n}" for n in range(1, 8)]
+        pages = {"https://barkiri.com/search?term=%EB%B9%84%ED%8C%90%ED%85%90": barkiri_search_html([(i, f"약 {i}") for i in ids])}
+        for external_id in ids[:5]:
+            url = f"https://barkiri.com/products/{external_id}"
+            pages[url] = barkiri_product_html(url=url)
+
+        rows = scrape.collect_barkiri(ScriptedFetcher(pages), ["비판텐"], "2026-12-31T10:00:00+09:00", pause=lambda seconds: None)
+
+        self.assertEqual([row["external_id"] for row in rows], ids[:5])
+
+    def test_skips_product_pages_without_price(self):
+        pages = {
+            "https://barkiri.com/search?term=%EB%B9%84%ED%8C%90%ED%85%90": barkiri_search_html([("p97", "비판텐 연고 30g"), ("p1701", "비스텐 연고 50g")]),
+            "https://barkiri.com/products/p97": barkiri_product_html(),
+            "https://barkiri.com/products/p1701": barkiri_product_html(low=None, high=None, url="https://barkiri.com/products/p1701"),
+        }
+        notes = []
+
+        rows = scrape.collect_barkiri(ScriptedFetcher(pages), ["비판텐"], "2026-12-31T10:00:00+09:00", pause=lambda seconds: None, report=notes.append)
+
+        self.assertEqual([row["external_id"] for row in rows], ["p97"])
+        self.assertTrue(any("p1701" in note for note in notes), notes)
+
+    def test_stops_on_empty_discovery(self):
+        pages = {"https://barkiri.com/search?term=%ED%83%80%EC%9D%B4%EA%B1%B0%EB%B0%A4": barkiri_search_html([])}
+        fetcher = ScriptedFetcher(pages)
+
+        with self.assertRaisesRegex(RuntimeError, "발키리 상품 목록"):
+            scrape.collect_barkiri(fetcher, ["타이거밤"], "2026-12-31T10:00:00+09:00", pause=lambda seconds: None)

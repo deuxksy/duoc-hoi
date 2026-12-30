@@ -189,6 +189,75 @@ def collect_longchau(fetcher, queries: list[str], captured_at: str, pause=time.s
     return rows
 
 
+# ---- 발키리 ----
+
+BARKIRI_BASE = "https://barkiri.com"
+BARKIRI_CARD = re.compile(r'<a class="product-card[^"]*" href="/products/(p\d+)".*?<h3[^>]*>([^<]+)</h3>', re.S)
+
+
+def parse_barkiri_search(html: str) -> list[tuple[str, str]]:
+    """검색(/search?term=)은 서버 렌더링이다. 같은 상품이 두 번 나오면 한 번만 남긴다."""
+    return list(dict.fromkeys((external_id, name.strip()) for external_id, name in BARKIRI_CARD.findall(html)))
+
+
+def parse_barkiri_product(html: str, url: str, captured_at: str) -> dict:
+    for raw in re.findall(r'<script type="application/ld\+json"[^>]*>(.*?)</script>', html, re.S):
+        data = json.loads(raw)
+        types = data.get("@type") if isinstance(data, dict) else None
+        types = types if isinstance(types, list) else [types]
+        if "Product" not in types:
+            continue
+        offers = data.get("offers") or {}
+        # 약국이 여러 곳이면 AggregateOffer(lowPrice·highPrice), 한 곳이면 Offer(price) 하나만 온다.
+        low = offers.get("lowPrice", offers.get("price"))
+        if low is None:
+            break
+        name = data["name"]
+        sizes = _AMOUNT.findall(name)
+        unit = "".join(sizes[-1]) if sizes else None
+        amount, amount_unit = parse_amount(unit)
+        return {
+            "source": "barkiri",
+            "external_id": url.rsplit("/", 1)[-1],
+            "name": name,
+            "brand": (data.get("brand") or {}).get("name"),
+            "price": float(low),
+            "price_high": float(offers["highPrice"]) if offers.get("highPrice") is not None else None,
+            "unit": unit,
+            "amount": amount,
+            "amount_unit": amount_unit,
+            "category": data.get("category"),
+            "url": url,
+            "image_url": data.get("image"),
+            "scraped_at": captured_at,
+        }
+    raise RuntimeError(f"발키리 상품 가격을 찾을 수 없음: {url}")
+
+
+def collect_barkiri(fetcher, queries: list[str], captured_at: str, pause=time.sleep, report=lambda note: None, limit: int = 5) -> list[dict]:
+    """페어의 한국 query마다 검색하고, 상위 limit건의 상품 페이지를 JSON-LD에서 읽는다(약국 최저가·최고가).
+    검색은 퍼지해서 한 query에 20건까지 나오므로 상한을 둔다. 가격 없는 상품은 건너뛰고 리포트한다."""
+    rows, seen = [], set()
+    for query in dict.fromkeys(queries):
+        url = f"{BARKIRI_BASE}/search?{urllib.parse.urlencode({'term': query})}"
+        found = parse_barkiri_search(get_html(fetcher, url))[:limit]
+        report(f"barkiri 검색 {query!r}: {len(found)}건")
+        for external_id, _ in found:
+            if external_id in seen:
+                continue
+            seen.add(external_id)
+            product_url = f"{BARKIRI_BASE}/products/{external_id}"
+            try:
+                rows.append(parse_barkiri_product(get_html(fetcher, product_url), product_url, captured_at))
+            except RuntimeError as exc:
+                report(f"건너뜀: {exc}")
+            pause(random.uniform(*PAUSE_RANGE))
+        pause(random.uniform(*PAUSE_RANGE))
+    if not rows:
+        raise RuntimeError("발키리 상품 목록을 찾을 수 없음")
+    return rows
+
+
 def build_pairs(products: list[dict], pairs=PAIRS, report=lambda note: None) -> list[dict]:
     kr_products = [product for product in products if product["source"] in pair_table.KR_SOURCES]
     vn_products = [product for product in products if product["source"] in pair_table.VN_SOURCES]
