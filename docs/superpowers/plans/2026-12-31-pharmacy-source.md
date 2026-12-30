@@ -122,7 +122,7 @@ spec이 암시하지만 어떤 task의 test도 직접 짚지 못하는 입력·�
   - `ParseAmountTest.test_unparsable`: `"Tuýp"` → `(None, None)`, `None` → `(None, None)`, `""` → `(None, None)`. 강도 표기(`500mg`)는 amount로 세지 않는다.
   - `StoreTest.test_assigns_ids_in_source_order`: 임의 순서로 저장해도 id는 `(source, external_id)` 정렬 순서 1..N이고, 재실행하면 행 수와 id가 그대로다.
   - `StoreTest.test_store_keeps_previous_rows_on_integrity_error`: 같은 `(source, external_id)` 중복 행이면 `sqlite3.IntegrityError`가 나고 기존 행이 그대로다.
-  - `StoreTest.test_pharmacy_compare_grades_worth_buying`: 환율 1 USD = 1,000 KRW = 10,000 VND일 때 — 한국 10,000원·베트남 8,000동 페어는 `vn_price_krw` 800, `cheaper_pct` 92.0, `grade` 5. 한국 10,000원·베트남 9,600동은 `cheaper_pct` 4.0, `grade` NULL. 한국 100,000원·베트남 9,000동(약 111배)은 `grade` NULL. 베트남만 있는 페어는 `in_kr` 0, `grade` NULL.
+  - `StoreTest.test_pharmacy_compare_grades_worth_buying`: 환율 1 USD = 1,000 KRW = 10,000 VND일 때 — 한국 10,000원·베트남 12,000동 페어는 `vn_price_krw` 1,200, `cheaper_pct` 88.0, `grade` 5. 한국 10,000원·베트남 96,000동은 `vn_price_krw` 9,600, `cheaper_pct` 4.0, `grade` NULL. 한국 100,000원·베트남 9,000동(약 111배)은 `grade` NULL. 베트남만 있는 페어는 `in_kr` 0, `grade` NULL.
   - `StoreTest.test_unit_price_requires_matching_units`: 양쪽 다 `"g"`이면 `kr_unit_price = kr_price / kr_amount`, `vn_unit_price_krw = vn_price_krw / vn_amount`이고, 한쪽이 `"정"`이면 둘 다 NULL.
   - `BuildPairsTest.test_marks_unmatched_pairs`: 한쪽 매칭 실패면 `matched` 0과 NULL 쪽이 남고 `report`에 페어 id가 들어간다.
 - [ ] **Step 2: 실패 확인** — Run: `uv run pytest tests/test_pharmacy_scrape.py -v`. Expected: `ModuleNotFoundError`

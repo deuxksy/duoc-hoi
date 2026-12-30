@@ -1,0 +1,154 @@
+"""약국 소스 수집·페어링·저장.
+
+데카트론 scrape.py와 같은 SQLite 파일에 pharmacy_product·pharmacy_pair와 pharmacy_compare view를 둔다.
+금액은 현지 통화 그대로 저장하고 환산은 view에서만 한다.
+"""
+
+import json
+import re
+import sqlite3
+from datetime import datetime
+from pathlib import Path
+
+from duoc_hoi.decathlon import scrape as decathlon
+from duoc_hoi.pharmacy import pairs as pair_table
+from duoc_hoi.pharmacy.pairs import PAIRS, resolve_side
+
+DB_PATH = decathlon.DB_PATH
+
+PHARMACY_PRODUCT_DDL = """
+CREATE TABLE IF NOT EXISTS pharmacy_product (
+    id          INTEGER PRIMARY KEY,
+    source      TEXT NOT NULL,
+    external_id TEXT NOT NULL,
+    name        TEXT NOT NULL,
+    brand       TEXT,
+    price       REAL,
+    price_high  REAL,
+    unit        TEXT,
+    amount      REAL,
+    amount_unit TEXT,
+    category    TEXT,
+    url         TEXT NOT NULL,
+    image_url   TEXT,
+    scraped_at  TEXT NOT NULL,
+    UNIQUE (source, external_id)
+);
+"""
+
+PHARMACY_PAIR_DDL = """
+CREATE TABLE IF NOT EXISTS pharmacy_pair (
+    pair_id        TEXT PRIMARY KEY,
+    category       TEXT NOT NULL,
+    note           TEXT,
+    kr_product_id  INTEGER REFERENCES pharmacy_product (id),
+    vn_product_id  INTEGER REFERENCES pharmacy_product (id),
+    matched        INTEGER NOT NULL
+);
+"""
+
+PHARMACY_VIEW_DDL = """
+CREATE VIEW pharmacy_compare AS
+WITH converted AS (
+    SELECT
+        p.pair_id, p.category, p.note,
+        kr.id IS NOT NULL AS in_kr,
+        vn.id IS NOT NULL AS in_vn,
+        kr.name AS kr_name, kr.price AS kr_price, kr.url AS kr_url,
+        kr.amount AS kr_amount, kr.amount_unit AS kr_amount_unit,
+        vn.name AS vn_name, vn.price AS vn_price, vn.url AS vn_url,
+        vn.amount AS vn_amount, vn.amount_unit AS vn_amount_unit,
+        CASE WHEN vn.price IS NULL THEN NULL ELSE
+            vn.price * (SELECT CAST(json_extract(rates_json, '$.KRW') AS REAL) FROM fx_rate ORDER BY rate_date DESC LIMIT 1)
+                    / (SELECT CAST(json_extract(rates_json, '$.VND') AS REAL) FROM fx_rate ORDER BY rate_date DESC LIMIT 1)
+        END AS vn_price_krw
+    FROM pharmacy_pair p
+    LEFT JOIN pharmacy_product kr ON kr.id = p.kr_product_id
+    LEFT JOIN pharmacy_product vn ON vn.id = p.vn_product_id
+)
+SELECT
+    pair_id, category, note, in_kr, in_vn,
+    kr_name, kr_price, kr_url, kr_amount, kr_amount_unit,
+    vn_name, vn_price, vn_url, vn_amount, vn_amount_unit, vn_price_krw,
+    CASE WHEN in_kr AND in_vn AND kr_price > 0 THEN ROUND((kr_price - vn_price_krw) / kr_price * 100, 1) END AS cheaper_pct,
+    -- 데카트론 worth_buying과 같은 규칙: 10% 이상 싼 것만, 등급은 10%마다 1, 5가 최대, 한국가가 10배를 넘면 데이터 오류로 뺀다.
+    CASE WHEN in_kr AND in_vn AND kr_price > 0 AND vn_price_krw * 10 >= kr_price
+              AND (kr_price - vn_price_krw) / kr_price * 100 >= 10
+         THEN MIN(CAST((kr_price - vn_price_krw) / kr_price * 10 AS INTEGER), 5) END AS grade,
+    CASE WHEN in_kr AND in_vn AND kr_amount > 0 AND vn_amount > 0 AND kr_amount_unit = vn_amount_unit
+         THEN kr_price / kr_amount END AS kr_unit_price,
+    CASE WHEN in_kr AND in_vn AND kr_amount > 0 AND vn_amount > 0 AND kr_amount_unit = vn_amount_unit
+         THEN vn_price_krw / vn_amount END AS vn_unit_price_krw
+FROM converted;
+"""
+
+SCHEMA = "\n".join((decathlon.FX_RATE_DDL, PHARMACY_PRODUCT_DDL, PHARMACY_PAIR_DDL, "DROP VIEW IF EXISTS pharmacy_compare;", PHARMACY_VIEW_DDL))
+
+PHARMACY_PRODUCT_COLUMNS = (
+    "source", "external_id", "name", "brand", "price", "price_high",
+    "unit", "amount", "amount_unit", "category", "url", "image_url", "scraped_at",
+)
+PAIR_COLUMNS = ("pair_id", "category", "note", "kr_product_id", "vn_product_id", "matched")
+
+# 용량으로 셀 단위 어휘. 강도 표기(mg)는 넣지 않는다 — "500mg"은 용량이 아니라 함량이다.
+UNIT_WORDS = {"g": "g", "ml": "ml", "cái": "개", "viên": "정", "정": "정", "포": "포", "개": "개"}
+_AMOUNT = re.compile(r"(\d+(?:[.,]\d+)?)\s*(" + "|".join(re.escape(word) for word in UNIT_WORDS) + r")", re.IGNORECASE)
+
+
+def parse_amount(unit: str | None) -> tuple[float | None, str | None]:
+    """'30g', 'Tuýp X 82g', 'Hộp 1 vỉ 4 viên'에서 마지막 (수치, 단위)를 뽑아 정규화한다. 못 하면 (None, None)."""
+    matches = _AMOUNT.findall(unit or "")
+    if not matches:
+        return None, None
+    value, word = matches[-1]
+    return float(value.replace(",", ".")), UNIT_WORDS[word.lower()]
+
+
+def build_pairs(products: list[dict], pairs=PAIRS, report=lambda note: None) -> list[dict]:
+    kr_products = [product for product in products if product["source"] in pair_table.KR_SOURCES]
+    vn_products = [product for product in products if product["source"] in pair_table.VN_SOURCES]
+    rows = []
+    for pair in pairs:
+        kr = resolve_side(pair.kr, kr_products, report)
+        vn = resolve_side(pair.vn, vn_products, report)
+        if kr is None or vn is None:
+            report(f"페어 매칭 실패: {pair.pair_id} (한국 {'있음' if kr else '없음'}, 베트남 {'있음' if vn else '없음'})")
+        rows.append({"pair_id": pair.pair_id, "category": pair.category, "note": pair.note, "kr_product": kr, "vn_product": vn, "matched": int(kr is not None and vn is not None)})
+    return rows
+
+
+def store(db_path: Path, products: list[dict], pair_rows: list[dict], rates: dict) -> None:
+    rate_date = rates.get("rate_date") or datetime.fromisoformat(rates["captured_at"]).astimezone(decathlon.KST).date().isoformat()
+    rates_json = rates["rates_json"] if "rates_json" in rates else json.dumps(rates["rates"], separators=(",", ":"), sort_keys=True)
+    # id는 (source, external_id) 정렬 순서로 1부터 붙는다. D1에 옮길 때도 같은 순서라 페어의 id 참조가 그대로 맞는다.
+    ordered = sorted(products, key=lambda product: (product["source"], product["external_id"]))
+    ids = {(product["source"], product["external_id"]): index for index, product in enumerate(ordered, start=1)}
+
+    def product_id(product):
+        return ids[(product["source"], product["external_id"])] if product else None
+
+    with sqlite3.connect(db_path) as conn:
+        conn.executescript(SCHEMA)
+        # 세 소스 수집이 모두 끝난 뒤에만 실행되므로, 실패 시 트랜잭션째 롤백되어 기존 데이터는 그대로 남는다.
+        conn.execute("DELETE FROM pharmacy_pair")
+        conn.execute("DELETE FROM pharmacy_product")
+        conn.executemany(
+            f"INSERT INTO pharmacy_product (id, {', '.join(PHARMACY_PRODUCT_COLUMNS)}) VALUES ({', '.join('?' * (len(PHARMACY_PRODUCT_COLUMNS) + 1))})",
+            [[product_id(product), *(product[column] for column in PHARMACY_PRODUCT_COLUMNS)] for product in ordered],
+        )
+        conn.executemany(
+            f"INSERT INTO pharmacy_pair ({', '.join(PAIR_COLUMNS)}) VALUES ({', '.join('?' * len(PAIR_COLUMNS))})",
+            [
+                (
+                    row["pair_id"], row["category"], row["note"],
+                    product_id(row["kr_product"]), product_id(row["vn_product"]),
+                    int(row["kr_product"] is not None and row["vn_product"] is not None),
+                )
+                for row in pair_rows
+            ],
+        )
+        conn.execute(
+            "INSERT INTO fx_rate (rate_date, captured_at, rates_json) VALUES (?, ?, ?) "
+            "ON CONFLICT(rate_date) DO UPDATE SET captured_at = excluded.captured_at, rates_json = excluded.rates_json",
+            (rate_date, rates["captured_at"], rates_json),
+        )
