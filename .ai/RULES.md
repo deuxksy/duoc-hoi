@@ -18,6 +18,7 @@
 | 이름으로 선택 | `mise run test -- -k PriceRanges` |
 | 전체 수집 | `mise run start` |
 | 약국 수집 (발키리·하나약국·Long Châu) | `mise run pharmacy` |
+| 웹 탭 스모크 (Node) | `mise run test-web` |
 | 로컬 DB 백업 | `mise run backup` |
 | D1 환율 이력 내려받기 | `mise run pull-fx` |
 | 로컬 상품·catalog D1 올리기 | `mise run push-catalog` |
@@ -51,7 +52,7 @@ Test는 1초 미만에 끝난다. 전체 수집은 Google Chrome이 필요하고
 
 - `data/`는 git에 없고 `scrape.py`도 만들지 않는다. `mise run start`는 자동으로 `mkdir -p data`를 실행하지만, `scrape` 모듈을 직접 실행할 때는 `data/`가 없으면 약 10분 수집 뒤 `store()`에서 `unable to open database file`로 실패한다.
 - `EXCHANGERATE_API_KEY`는 로컬 `.env`(git 제외, `mise.toml` 자동 로드)와 `worker/` Cloudflare Secret으로 관리하며 git에 커밋하지 않는다.
-- `web/functions/index.js`와 `worker/index.js`는 `mise run test`(pytest)에 포함되지 않으므로 변경 시 Node 24로 별도 검증한다.
+- `web/functions/index.js`와 `worker/index.js`는 `mise run test`(pytest)에 포함되지 않으므로 변경 시 `mise run test-web`(index.js 스모크)으로, worker는 Node 24로 별도 검증한다.
 - `SCHEMA`를 바꿔도 기존 DB의 view는 다음 수집 실행 때까지 바뀌지 않는다. View 변경은 `StoreTest`처럼 임시 DB로 검증한다.
 - `fx_rate`는 일 단위 이력을 쌓으므로 조회 시 항상 `ORDER BY rate_date DESC LIMIT 1`로 최신 행을 읽는다.
 - 큰 응답은 회선 상태에 따라 중간에 끊긴다. 1,000건씩 받던 2026-12-25에는 재시도로도 넘기지 못해 수집이 중단됐고, 그래서 250건씩 받는다. 검색 요청은 60초 안에 끝나지 않으면 실패로 보고 3·10·30초 뒤 최대 세 번 다시 보낸다. stderr의 `검색 API 재시도`는 정상 동작이다.

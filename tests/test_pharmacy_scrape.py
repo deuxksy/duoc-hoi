@@ -45,15 +45,29 @@ class ParseAmountTest(unittest.TestCase):
         self.assertEqual(scrape.parse_amount("Hộp 12 Cái"), (12.0, "개"))
         self.assertEqual(scrape.parse_amount("30정"), (30.0, "정"))
         self.assertEqual(scrape.parse_amount("Hộp 1 vỉ 4 viên"), (4.0, "정"))
-        self.assertEqual(scrape.parse_amount("7팩"), (7.0, "개"))
-        self.assertEqual(scrape.parse_amount("30캡슐"), (30.0, "개"))
-        self.assertEqual(scrape.parse_amount("10매"), (10.0, "개"))
+
+    def test_multiplies_pack_sizes(self):
+        self.assertEqual(scrape.parse_amount("Hộp 2 Vỉ x 2 Viên"), (4.0, "정"))
+        self.assertEqual(scrape.parse_amount("Hộp 10 Vỉ x 10 Viên"), (100.0, "정"))
+        self.assertEqual(scrape.parse_amount("Hộp 30 Gói X 5ml"), (150.0, "ml"))
+        self.assertEqual(scrape.parse_amount("Hộp 12 Chai X 20g"), (240.0, "g"))
+
+    def test_sums_plus_joined_counts(self):
+        self.assertEqual(scrape.parse_amount("30정+30정"), (60.0, "정"))
+        self.assertEqual(scrape.parse_amount("7팩+7팩"), (14.0, "팩"))
+
+    def test_keeps_sachet_capsule_sheet_units_distinct(self):
+        self.assertEqual(scrape.parse_amount("7팩"), (7.0, "팩"))
+        self.assertEqual(scrape.parse_amount("30캡슐"), (30.0, "캡슐"))
+        self.assertEqual(scrape.parse_amount("10매"), (10.0, "매"))
+        self.assertEqual(scrape.parse_amount("Hộp 24 Gói"), (24.0, "포"))
 
     def test_unparsable(self):
         self.assertEqual(scrape.parse_amount("Tuýp"), (None, None))
         self.assertEqual(scrape.parse_amount(None), (None, None))
         self.assertEqual(scrape.parse_amount(""), (None, None))
         self.assertEqual(scrape.parse_amount("500mg"), (None, None))
+        self.assertEqual(scrape.parse_amount("3개월"), (None, None))
 
 
 class BuildPairsTest(unittest.TestCase):
@@ -419,6 +433,65 @@ class HanamediCollectTest(unittest.TestCase):
     def test_stops_when_no_products(self):
         with self.assertRaisesRegex(RuntimeError, "하나약국"):
             scrape.collect_hanamedi(ScriptedFetcher({"https://hanamedi.com": "<html></html>"}), "2026-12-31T10:00:00+09:00")
+
+
+def longchau_product_html(slug="thuoc/canesten-cream-4398.html", name="Kem bôi Canesten Cream Bayer (20g)", price=59000, spec="Tuýp X 20g"):
+    product = {
+        "sku": "00001554", "name": name.upper(), "webName": name, "slug": slug, "specification": spec, "brand": "Bayer",
+        "primaryImage": {"url": f"https://cdn.example/{slug}.png"},
+        "categories": [{"name": "Thuốc", "slug": "thuoc"}],
+        "prices": [{"measureUnitName": "Tuýp", "isDefault": True, "isSellDefault": True, "price": price, "productSpecs": spec}],
+    }
+    data = {"props": {"pageProps": {"product": product}}}
+    return f'<html><head><script id="__NEXT_DATA__" type="application/json">{json.dumps(data, ensure_ascii=False)}</script></head><body></body></html>'
+
+
+class UrlOverrideTest(unittest.TestCase):
+    """PairSide(url=...)은 검색에 안 나오는 상품을 직접 연다."""
+
+    def test_barkiri_fetches_override_url_directly(self):
+        pages = {
+            "https://barkiri.com/search?term=%ED%83%80%EC%9D%B4%EA%B1%B0%EB%B0%A4": barkiri_search_html([]),
+            "https://barkiri.com/products/p4242": barkiri_product_html(name="타이거밤 화이트 30g", low=12000, high=15000, url="https://barkiri.com/products/p4242"),
+        }
+        notes = []
+
+        rows = scrape.collect_barkiri(ScriptedFetcher(pages), ["타이거밤"], "2026-12-31T10:00:00+09:00", pause=lambda s: None, report=notes.append, urls=["https://barkiri.com/products/p4242"])
+
+        self.assertEqual([(row["external_id"], row["name"], row["price"]) for row in rows], [("p4242", "타이거밤 화이트 30g", 12000.0)])
+        self.assertTrue(any("4242" in note for note in notes), notes)
+
+    def test_longchau_fetches_override_url_directly(self):
+        pages = {
+            "https://nhathuoclongchau.com.vn/tim-kiem?s=zzz": longchau_search_html([], keyword="zzz"),
+            "https://nhathuoclongchau.com.vn/thuoc/canesten-cream-4398.html": longchau_product_html(),
+        }
+
+        rows = scrape.collect_longchau(ScriptedFetcher(pages), ["zzz"], "2026-12-31T10:00:00+09:00", pause=lambda s: None, urls=["https://nhathuoclongchau.com.vn/thuoc/canesten-cream-4398.html"])
+
+        self.assertEqual(len(rows), 1)
+        self.assertEqual((rows[0]["external_id"], rows[0]["price"], rows[0]["amount"], rows[0]["amount_unit"]), ("thuoc/canesten-cream-4398.html", 59000.0, 20.0, "g"))
+        self.assertEqual(rows[0]["image_url"], "https://cdn.example/thuoc/canesten-cream-4398.html.png")
+
+
+class BarkiriRobustnessTest(unittest.TestCase):
+    def test_sums_plus_joined_counts_in_product_name(self):
+        html = barkiri_product_html(name="더마틱스 리페어 스팟패치 듀오팩 (6매+15매)", low=14000, high=14000)
+
+        row = scrape.parse_barkiri_product(html, "https://barkiri.com/products/p2406", "2026-12-31T10:00:00+09:00")
+
+        self.assertEqual((row["unit"], row["amount"], row["amount_unit"]), ("21매", 21.0, "매"))
+
+    def test_product_page_http_error_aborts_instead_of_skipping(self):
+        # 차단·404는 "가격 없음"과 달리 수집 전체를 멈춰야 한다. 부분 결과로 DB를 덮으면 안 된다.
+        pages = {
+            "https://barkiri.com/search?term=%EB%B9%84%ED%8C%90%ED%85%90": barkiri_search_html([("p97", "비판텐 연고 30g"), ("p404", "사라진 약")]),
+            "https://barkiri.com/products/p97": barkiri_product_html(),
+            "https://barkiri.com/products/p404": PageError("HTTP 404", 404),
+        }
+
+        with self.assertRaises(PageError):
+            scrape.collect_barkiri(ScriptedFetcher(pages), ["비판텐"], "2026-12-31T10:00:00+09:00", pause=lambda s: None)
 
     def test_stops_on_empty_discovery(self):
         pages = {"https://barkiri.com/search?term=%ED%83%80%EC%9D%B4%EA%B1%B0%EB%B0%A4": barkiri_search_html([])}

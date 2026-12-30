@@ -5,7 +5,7 @@ import unittest
 from duoc_hoi.pharmacy import pairs
 
 
-def product(source, external_id, name, url=None):
+def product(source, external_id, name, url=None, amount=None, amount_unit=None):
     return {
         "source": source,
         "external_id": external_id,
@@ -14,8 +14,8 @@ def product(source, external_id, name, url=None):
         "price": 1000.0,
         "price_high": None,
         "unit": None,
-        "amount": None,
-        "amount_unit": None,
+        "amount": amount,
+        "amount_unit": amount_unit,
         "category": None,
         "url": url or f"https://example.test/{source}/{external_id}",
         "image_url": None,
@@ -59,6 +59,34 @@ class MatchProductTest(unittest.TestCase):
         products = [product("barkiri", "p97", "비판텐 연고 100g")]
 
         self.assertIsNone(pairs.match_product("없는약", products))
+
+    def test_matches_every_query_word_even_with_words_in_between(self):
+        notes = []
+        products = [
+            product("longchau", "a", "Cao xoa Tiger Balm White Ointment Haw Par giảm đau đầu (19.4g)", amount=19.4, amount_unit="g"),
+            product("longchau", "b", "Cao xoa Tiger Balm White Ointment Haw Par giảm đau đầu (30g)", amount=30.0, amount_unit="g"),
+        ]
+
+        matched = pairs.match_product("Tiger Balm White 30g", products, report=notes.append)
+
+        self.assertEqual(matched["external_id"], "b")
+        self.assertEqual(notes, [])
+
+    def test_prefers_candidate_with_the_query_size(self):
+        notes = []
+        products = [
+            product("hanamedi", "p3", "비아그라 60정+비아그라 60정", amount=120.0, amount_unit="정"),
+            product("hanamedi", "p2", "비아그라 30정+비아그라 30정", amount=60.0, amount_unit="정"),
+        ]
+
+        matched = pairs.match_product("비아그라 60정", products, report=notes.append)
+
+        self.assertEqual(matched["external_id"], "p2")
+        self.assertEqual(notes, [])
+
+    def test_returns_none_for_symbol_only_query(self):
+        # 기호만 있는 query는 정규화하면 비어서 모든 상품과 맞게 된다.
+        self.assertIsNone(pairs.match_product("***", [product("barkiri", "p97", "비판텐 연고 100g")]))
 
 
 class ResolveSideTest(unittest.TestCase):

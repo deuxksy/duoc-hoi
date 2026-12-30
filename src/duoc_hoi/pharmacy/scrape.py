@@ -16,7 +16,7 @@ from pathlib import Path
 
 from duoc_hoi.decathlon import scrape as decathlon
 from duoc_hoi.pharmacy import pairs as pair_table
-from duoc_hoi.pharmacy.pairs import PAIRS, resolve_side
+from duoc_hoi.pharmacy.pairs import PAIRS, parse_amount, resolve_side
 
 DB_PATH = decathlon.DB_PATH
 
@@ -94,19 +94,6 @@ PHARMACY_PRODUCT_COLUMNS = (
 )
 PAIR_COLUMNS = ("pair_id", "category", "note", "kr_product_id", "vn_product_id", "matched")
 
-# 용량으로 셀 단위 어휘. 강도 표기(mg)는 넣지 않는다 — "500mg"은 용량이 아니라 함량이다.
-UNIT_WORDS = {"g": "g", "ml": "ml", "cái": "개", "viên": "정", "정": "정", "포": "포", "개": "개", "팩": "개", "캡슐": "개", "매": "개"}
-_AMOUNT = re.compile(r"(\d+(?:[.,]\d+)?)\s*(" + "|".join(re.escape(word) for word in UNIT_WORDS) + r")", re.IGNORECASE)
-
-
-def parse_amount(unit: str | None) -> tuple[float | None, str | None]:
-    """'30g', 'Tuýp X 82g', 'Hộp 1 vỉ 4 viên'에서 마지막 (수치, 단위)를 뽑아 정규화한다. 못 하면 (None, None)."""
-    matches = _AMOUNT.findall(unit or "")
-    if not matches:
-        return None, None
-    value, word = matches[-1]
-    return float(value.replace(",", ".")), UNIT_WORDS[word.lower()]
-
 
 # ---- 공통 요청 규칙 ----
 
@@ -173,17 +160,44 @@ def parse_longchau_search(html: str, captured_at: str) -> list[dict]:
     return [longchau_row(item, captured_at) for item in page["initProducts"].get("products") or []]
 
 
-def collect_longchau(fetcher, queries: list[str], captured_at: str, pause=time.sleep, report=lambda note: None) -> list[dict]:
-    """페어의 VN query마다 한 번 검색한다. 수집 단위는 페어라 카테고리 크롤은 하지 않는다."""
+def parse_longchau_product(html: str, url: str, captured_at: str) -> dict:
+    """상품 페이지(/thuoc/slug.html)의 pageProps.product를 검색 결과와 같은 행 모양으로 바꾼다. URL 오버라이드용."""
+    product = next_data(html)["props"]["pageProps"]["product"]
+    price = next((entry for entry in product.get("prices") or [] if entry.get("isDefault")), None) or (product.get("prices") or [{}])[0]
+    return longchau_row(
+        {
+            "slug": product["slug"],
+            "webName": product["webName"],
+            "name": product["name"],
+            "specification": product.get("specification"),
+            "brand": product.get("brand"),
+            "image": (product.get("primaryImage") or {}).get("url"),
+            "category": product.get("categories") or [],
+            "price": {"price": price.get("price")},
+        },
+        captured_at,
+    )
+
+
+def collect_longchau(fetcher, queries: list[str], captured_at: str, pause=time.sleep, report=lambda note: None, urls=()) -> list[dict]:
+    """페어의 VN query마다 한 번 검색하고, url로 직접 가리킨 상품은 상품 페이지를 연다. 수집 단위는 페어라 카테고리 크롤은 하지 않는다."""
     rows, seen = [], set()
+
+    def add(product):
+        if product["external_id"] not in seen:
+            seen.add(product["external_id"])
+            rows.append(product)
+
     for query in dict.fromkeys(queries):
         url = f"{LONGCHAU_BASE}/tim-kiem?{urllib.parse.urlencode({'s': query})}"
         products = parse_longchau_search(get_html(fetcher, url), captured_at)
         report(f"longchau 검색 {query!r}: {len(products)}건")
         for product in products:
-            if product["external_id"] not in seen:
-                seen.add(product["external_id"])
-                rows.append(product)
+            add(product)
+        pause(random.uniform(*PAUSE_RANGE))
+    for url in dict.fromkeys(urls):
+        add(parse_longchau_product(get_html(fetcher, url), url, captured_at))
+        report(f"longchau 상품 페이지: {url}")
         pause(random.uniform(*PAUSE_RANGE))
     if not rows:
         raise RuntimeError("Long Châu 상품을 하나도 찾지 못함")
@@ -201,6 +215,10 @@ def parse_barkiri_search(html: str) -> list[tuple[str, str]]:
     return list(dict.fromkeys((external_id, name.strip()) for external_id, name in BARKIRI_CARD.findall(html)))
 
 
+class PriceMissing(RuntimeError):
+    """상품 페이지는 열렸지만 가격이 없다(판매 중단 등). HTTP 오류·차단은 PageError라 이것과 구분된다."""
+
+
 def parse_barkiri_product(html: str, url: str, captured_at: str) -> dict:
     for raw in re.findall(r'<script type="application/ld\+json"[^>]*>(.*?)</script>', html, re.S):
         data = json.loads(raw)
@@ -214,9 +232,7 @@ def parse_barkiri_product(html: str, url: str, captured_at: str) -> dict:
         if low is None:
             break
         name = data["name"]
-        sizes = _AMOUNT.findall(name)
-        unit = "".join(sizes[-1]) if sizes else None
-        amount, amount_unit = parse_amount(unit)
+        amount, amount_unit = parse_amount(name)
         return {
             "source": "barkiri",
             "external_id": url.rsplit("/", 1)[-1],
@@ -224,7 +240,7 @@ def parse_barkiri_product(html: str, url: str, captured_at: str) -> dict:
             "brand": (data.get("brand") or {}).get("name"),
             "price": float(low),
             "price_high": float(offers["highPrice"]) if offers.get("highPrice") is not None else None,
-            "unit": unit,
+            "unit": f"{amount:g}{amount_unit}" if amount is not None else None,
             "amount": amount,
             "amount_unit": amount_unit,
             "category": data.get("category"),
@@ -232,12 +248,13 @@ def parse_barkiri_product(html: str, url: str, captured_at: str) -> dict:
             "image_url": data.get("image"),
             "scraped_at": captured_at,
         }
-    raise RuntimeError(f"발키리 상품 가격을 찾을 수 없음: {url}")
+    raise PriceMissing(f"발키리 상품 가격을 찾을 수 없음: {url}")
 
 
-def collect_barkiri(fetcher, queries: list[str], captured_at: str, pause=time.sleep, report=lambda note: None, limit: int = 5) -> list[dict]:
+def collect_barkiri(fetcher, queries: list[str], captured_at: str, pause=time.sleep, report=lambda note: None, limit: int = 5, urls=()) -> list[dict]:
     """페어의 한국 query마다 검색하고, 상위 limit건의 상품 페이지를 JSON-LD에서 읽는다(약국 최저가·최고가).
-    검색은 퍼지해서 한 query에 20건까지 나오므로 상한을 둔다. 가격 없는 상품은 건너뛰고 리포트한다."""
+    검색은 퍼지해서 한 query에 20건까지 나오므로 상한을 둔다. 가격 없는 상품만 건너뛰고 리포트한다 —
+    HTTP 오류·차단(PageError)은 그대로 던져 수집 전체를 멈춘다(부분 결과로 DB를 덮으면 안 된다)."""
     rows, seen = [], set()
     for query in dict.fromkeys(queries):
         url = f"{BARKIRI_BASE}/search?{urllib.parse.urlencode({'term': query})}"
@@ -250,9 +267,16 @@ def collect_barkiri(fetcher, queries: list[str], captured_at: str, pause=time.sl
             product_url = f"{BARKIRI_BASE}/products/{external_id}"
             try:
                 rows.append(parse_barkiri_product(get_html(fetcher, product_url), product_url, captured_at))
-            except RuntimeError as exc:
+            except PriceMissing as exc:
                 report(f"건너뜀: {exc}")
             pause(random.uniform(*PAUSE_RANGE))
+        pause(random.uniform(*PAUSE_RANGE))
+    for url in dict.fromkeys(urls):
+        if url.rsplit("/", 1)[-1] in seen:
+            continue
+        seen.add(url.rsplit("/", 1)[-1])
+        rows.append(parse_barkiri_product(get_html(fetcher, url), url, captured_at))
+        report(f"barkiri 상품 페이지: {url}")
         pause(random.uniform(*PAUSE_RANGE))
     if not rows:
         raise RuntimeError("발키리 상품 목록을 찾을 수 없음")
@@ -264,18 +288,15 @@ def collect_barkiri(fetcher, queries: list[str], captured_at: str, pause=time.sl
 HANAMEDI_BASE = "https://hanamedi.com"
 HANAMEDI_BLOCK = re.compile(r'<section[^>]*id="([^"]+)"|<article[^>]*id="(product-\d+)"[^>]*>(.*?)</article>', re.S)
 HANAMEDI_MODAL = re.compile(r"openOrderModal\('([^']*)',\s*'([\d,]+)원',\s*'([^']*)'\)")
-HANAMEDI_COUNT = re.compile(r"(\d+)\s*(정|캡슐|팩|매|개|포)")
 
 
 def hanamedi_row(external_id: str, card: str, section: str, base_url: str, captured_at: str) -> dict | None:
-    """1+1 기획전 카드: 취소선은 정가, 주문 버튼의 인자가 판매가다. "30정+30정"은 1+1이라 60정으로 센다."""
+    """1+1 기획전 카드: 취소선은 정가, 주문 버튼의 인자가 판매가다. "30정+30정"은 1+1이라 parse_amount가 60정으로 합친다."""
     modal = HANAMEDI_MODAL.search(card)
     if not modal:
         return None
     name, price, image = modal.groups()
-    counts = HANAMEDI_COUNT.findall(name)
-    unit = f"{sum(int(count) for count, _ in counts)}{counts[0][1]}" if counts else None
-    amount, amount_unit = parse_amount(unit)
+    amount, amount_unit = parse_amount(name)
     return {
         "source": "hanamedi",
         "external_id": external_id,
@@ -283,7 +304,7 @@ def hanamedi_row(external_id: str, card: str, section: str, base_url: str, captu
         "brand": re.sub(r"[\d(].*$", "", name).strip(),
         "price": float(price.replace(",", "")),
         "price_high": None,
-        "unit": unit,
+        "unit": f"{amount:g}{amount_unit}" if amount is not None else None,
         "amount": amount,
         "amount_unit": amount_unit,
         "category": section,
@@ -379,8 +400,8 @@ def main() -> None:
             print(f"{note}\n{fetcher.diagnostics()}", file=sys.stderr, flush=True)
 
         steps = (
-            ("longchau", lambda: collect_longchau(fetcher, [pair.vn.query for pair in PAIRS if pair.vn.query], captured_at, report=report)),
-            ("barkiri", lambda: collect_barkiri(fetcher, [pair.kr.query for pair in PAIRS if pair.kr.query], captured_at, report=report)),
+            ("longchau", lambda: collect_longchau(fetcher, [pair.vn.query for pair in PAIRS if pair.vn.query], captured_at, report=report, urls=[pair.vn.url for pair in PAIRS if pair.vn.url])),
+            ("barkiri", lambda: collect_barkiri(fetcher, [pair.kr.query for pair in PAIRS if pair.kr.query], captured_at, report=report, urls=[pair.kr.url for pair in PAIRS if pair.kr.url])),
             ("hanamedi", lambda: collect_hanamedi(fetcher, captured_at, report=report)),
         )
         for label, collect in steps:

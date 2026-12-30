@@ -75,6 +75,11 @@ alias = "test"
 description = "코드 변경 후 배포 전에 로컬 단위 테스트 실행"
 run = 'uv run --locked --python "$(mise which python)" pytest'
 
+[tasks.310-test-web]
+alias = "test-web"
+description = "web/ Pages Function 변경 후 Node로 약국·카탈로그 탭 스모크 (D1은 스텁)"
+run = "node tests/web_smoke.mjs"
+
 [tasks.400-backup]
 alias = "backup"
 description = "수집 후 SQLite 스냅샷을 data/backups/에 저장"

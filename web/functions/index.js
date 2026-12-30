@@ -61,7 +61,7 @@ function thumbnail(row) {
 }
 
 function productName(row) {
-  const name = String(row.name || row.model_id);
+  const name = String(row.name ?? row.model_id ?? row.pair_id ?? "");
   const characters = Array.from(nameSegments.segment(name), ({ segment }) => segment);
   if (characters.length <= 15) return `<strong class="product-name">${escape(name)}</strong>`;
   const shortName = characters.slice(0, 15).join("").trimEnd();
@@ -146,15 +146,20 @@ function priceDifference(percent, copy) {
   return `<small aria-label="${amount} ${label}"><span class="price-arrow-${direction}" aria-hidden="true">${symbol}</span> ${amount}</small>`;
 }
 
+function sourceLink(url, text) {
+  if (!/^https?:\/\//i.test(url ?? "")) return text;
+  return `<a href="${escape(url)}" target="_blank" rel="noopener noreferrer">${text}<span class="price-link-arrow" aria-hidden="true"> ↗</span></a>`;
+}
+
 function unitPrice(copy, value, amount, unit) {
   if (value == null || !amount || !unit) return "";
   return `<small class="unit-price">${copy.unitPrice}: ${price(copy.number, value, "₩")}/${escape(unit)}</small>`;
 }
 
 function pharmacyRow(row, copy) {
-  // 처방약은 Long Châu가 가격을 공개하지 않아 in_vn인데 vn_price가 비어 있다.
+  // 처방약은 Long Châu가 가격을 공개하지 않아 in_vn인데 vn_price가 비어 있다. 가격이 없어도 출처 링크는 남긴다.
   const vietnam = row.vn_price_krw == null
-    ? (row.in_vn ? `<span class="muted">${copy.priceHidden}</span>` : price(copy.number, null, "₩"))
+    ? (row.in_vn ? `<span class="muted">${sourceLink(row.vn_url, copy.priceHidden)}</span>` : price(copy.number, null, "₩"))
     : `${copy.approximate} ${price(copy.number, row.vn_price_krw, "₩", row.vn_url)}<small class="local-price">${price(copy.number, row.vn_price, "₫")}</small>`;
   const badge = row.grade != null
     ? `<span class="grade" aria-label="${copy.grade} ${row.grade}">★${row.grade}</span>`
@@ -248,7 +253,7 @@ export async function onRequestGet({ request, env, waitUntil }) {
   const { nameCol, filter, dealsRange } = tabs[tab];
   const pharmacy = tab === "pharmacy";
   const displayName = pharmacy
-    ? (lang === "ko" ? "COALESCE(kr_name, vn_name)" : "COALESCE(NULLIF(vn_name, ''), NULLIF(kr_name, ''))")
+    ? (lang === "ko" ? "COALESCE(kr_name, vn_name, pair_id)" : "COALESCE(NULLIF(vn_name, ''), NULLIF(kr_name, ''), pair_id)")
     : lang === "ko"
       ? nameCol
       : "COALESCE(NULLIF(vn_name, ''), NULLIF(kr_name, ''))";
@@ -310,7 +315,8 @@ export async function onRequestGet({ request, env, waitUntil }) {
   }
 
   const result = { ...state, fxCapturedAt: fx.captured_at, productCapturedAt };
-  const conditions = [];
+  // 약국 탭은 두 소스 어디에도 없는 페어는 보이지 않는다(수집 리포트에만 남는다).
+  const conditions = pharmacy ? ["(in_kr OR in_vn)"] : [];
   const bindings = [];
   if (dealsRange) {
     conditions.push(`vn_kr_ratio IS NOT NULL AND vn_kr_ratio >= ?${bindings.length + 1} AND vn_kr_ratio <= ?${bindings.length + 2}`);

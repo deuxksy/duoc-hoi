@@ -4,6 +4,7 @@
 여기 있는 PAIRS가 그 판정 결과이고, match_product는 판정 뒤의 query 해석만 한다.
 """
 
+import re
 from dataclasses import dataclass
 
 KR_SOURCES = ("barkiri", "hanamedi")
@@ -25,24 +26,24 @@ class Pair:
     vn: PairSide
 
 
-# query는 첫 수집(2026-12-31)으로 확정한 값이다. 발키리·Long Châu 둘 다 검색이 퍼지해서 용량까지 적는다.
-# 발키리에 없는 것: 센시데일리·디페린크림·더마포르테·후시코트·타이거밤 화이트. Long Châu에 없는 것: 센시데일리·더마포르테·후시코트·비아핀.
-# Long Châu는 처방약(ED 제네릭·Differin) 가격을 공개하지 않아 그 페어의 VN 가격은 비어 있다.
+# query는 첫 수집(2026-12-31)으로 확정한 값이다. 검색이 퍼지해서 용량까지 적는다 — 매칭은 query의 단어가 모두 들고
+# 용량(amount·unit)이 같은 후보를 우선한다. 발키리에 없는 것: 센시데일리·디페린크림·더마포르테·후시코트·타이거밤 화이트.
+# Long Châu에 없는 것: 센시데일리·더마포르테·후시코트·비아핀. Long Châu는 처방약(ED 제네릭·Differin) 가격을 공개하지 않는다.
 PAIRS = (
-    Pair("viagra", "ed", "브랜드약(한국 1+1 60정) 대 제네릭, 성분 기준 비교. Long Châu는 처방약 가격 미공개", PairSide(query="비아그라"), PairSide(query="Sildenafil 50 DHG")),
-    Pair("cialis", "ed", "브랜드약(한국 1+1 60정) 대 제네릭, 성분 기준 비교. Long Châu는 처방약 가격 미공개", PairSide(query="시알리스"), PairSide(query="Tadalafil 20mg Davipharm")),
-    Pair("levitra", "ed", "브랜드약(한국 1+1 60정) 대 제네릭, 성분 기준 비교. Long Châu는 처방약 가격 미공개", PairSide(query="레비트라"), PairSide(query="Levina 20mg")),
+    Pair("viagra", "ed", "브랜드약(한국 1+1 60정) 대 제네릭, 성분 기준 비교. Long Châu는 처방약 가격 미공개", PairSide(query="비아그라 60정"), PairSide(query="Sildenafil 50 DHG")),
+    Pair("cialis", "ed", "브랜드약(한국 1+1 60정) 대 제네릭, 성분 기준 비교. Long Châu는 처방약 가격 미공개", PairSide(query="시알리스 60정"), PairSide(query="Tadalafil 20mg Davipharm")),
+    Pair("levitra", "ed", "브랜드약(한국 1+1 60정) 대 제네릭, 성분 기준 비교. Long Châu는 처방약 가격 미공개", PairSide(query="레비트라 60정"), PairSide(query="Levina 20mg")),
     Pair("kamagra", "ed", "한국은 젤 7팩+7팩, 베트남은 실데나필 정제. 제형이 다르고 Long Châu는 처방약 가격 미공개", PairSide(query="카마그라"), PairSide(query="Erecfil-100")),
-    Pair("priligy", "ed", "브랜드약 대 제네릭(다포세틴), 성분 기준 비교. Long Châu는 처방약 가격 미공개", PairSide(query="프릴리지"), PairSide(query="Priligy 30mg")),
+    Pair("priligy", "ed", "브랜드약(한국 1+1 20정) 대 제네릭(다포세틴), 성분 기준 비교. Long Châu는 처방약 가격 미공개", PairSide(query="프릴리지 20정"), PairSide(query="Priligy 30mg")),
     Pair("bepanthen-cream", "skin", "한국은 약국 최저가, 베트남은 Bepanthen Balm 30g", PairSide(query="비판텐 연고 30g"), PairSide(query="Bepanthen Balm")),
     Pair("bepanthen-sensidaily", "skin", "두 소스 모두 미판매", PairSide(query="비판텐 센시데일리"), PairSide(query="sensidaily")),
     Pair("diphen-cream", "skin", "한국은 처방약이라 발키리에 없음. 베트남 Differin 30g도 처방약이라 가격 미공개", PairSide(query="디페린크림"), PairSide(query="Differin")),
     Pair("dermaforte", "skin", "두 소스 모두 미판매", PairSide(query="더마포르테"), PairSide(query="dermaforte")),
-    Pair("dermatics-ultra", "skin", "더마틱스 울트라겔 15g 대 Dermatix Ultra 15g", PairSide(query="더마틱스 울트라겔 15g"), PairSide(query="Dermatix Ultra")),
+    Pair("dermatics-ultra", "skin", "더마틱스 울트라겔 15g 대 Dermatix Ultra 15g", PairSide(query="더마틱스 울트라겔 15g"), PairSide(query="Dermatix Ultra 15g")),
     Pair("hushicot", "skin", "두 소스 모두 미판매", PairSide(query="후시코트"), PairSide(query="hushicot")),
     Pair("viapin", "skin", "한국 약국 최저가. 베트남 Long Châu 미판매", PairSide(query="비아핀 에멀젼"), PairSide(query="viapin")),
     Pair("voltaren-emulgel", "skin", "한국 50g 대 베트남 20g이라 단량 가격으로 본다. 한국은 약국 최저가", PairSide(query="볼타렌 에멀겔"), PairSide(query="Voltaren Emulgel")),
-    Pair("tigerbalm-white", "skin", "발키리에 없음. 베트남 Tiger Balm White 30g", PairSide(query="타이거밤 화이트"), PairSide(query="Tiger Balm White")),
+    Pair("tigerbalm-white", "skin", "발키리에 없음. 베트남 Tiger Balm White 30g", PairSide(query="타이거밤 화이트"), PairSide(query="Tiger Balm White 30g")),
     Pair("canesten-cream", "skin", "카네스텐 크림 20g. 한국은 약국 최저가", PairSide(query="카네스텐 크림 20g"), PairSide(query="Canesten Cream")),
 )
 
@@ -51,20 +52,63 @@ def normalize_name(name: str) -> str:
     return "".join(char for char in name.lower() if char.isalnum())
 
 
+def _words(text: str) -> list[str]:
+    return [word for word in (normalize_name(part) for part in re.split(r"\s+", text.strip())) if word]
+
+
+# ---- 용량 파싱 ----
+
+# 단량으로 셀 단위 어휘. 강도 표기(mg)는 넣지 않는다 — "500mg"은 용량이 아니라 함량이다. 포·팩·캡슐·매는 서로 다른 제형이라 합치지 않는다.
+UNIT_WORDS = {"g": "g", "ml": "ml", "cái": "개", "viên": "정", "정": "정", "포": "포", "gói": "포", "개": "개", "팩": "팩", "캡슐": "캡슐", "매": "매"}
+_QUANTITY = re.compile(r"(\d+(?:[.,]\d+)?)\s*([^\W\d_]+)", re.UNICODE)
+# "Hộp 10 Vỉ x 10 Viên", "Hộp 12 Chai X 20g" 같은 포장 곱셈. 앞 숫자는 반드시 단위어 뒤에 와야 해서 "Tuýp X 82g"에는 안 걸린다.
+_MULTIPLIED = re.compile(r"\d\s*[^\W\d_]+\s*[xX*]\s*\d", re.UNICODE)
+
+
+def parse_amount(text: str | None) -> tuple[float | None, str | None]:
+    """'30g', 'Tuýp X 82g', 'Hộp 10 Vỉ x 10 Viên'(100정), '30정+30정'(60정)에서 총량 (수치, 정규화 단위)을 뽑는다. 못 하면 (None, None)."""
+    found = [(float(value.replace(",", ".")), word.lower()) for value, word in _QUANTITY.findall(text or "")]
+    measured = [pair for pair in found if pair[1] in UNIT_WORDS]
+    if not measured:
+        return None, None
+    amount, unit = measured[-1]
+    if len(found) >= 2 and _MULTIPLIED.search(text) and found[-1][1] in UNIT_WORDS:
+        amount, unit = found[0][0] * found[-1][0], found[-1][1]
+    elif "+" in text and len({word for _, word in measured}) == 1:
+        amount = sum(value for value, _ in measured)
+    return round(amount, 3), UNIT_WORDS[unit]
+
+
+# ---- 이름 매칭 ----
+
+def _matches(plain_words: list[str], product_name: str, needle: str) -> bool:
+    haystack = normalize_name(product_name)
+    if plain_words and all(word in haystack for word in plain_words):
+        return True
+    name_words = _words(product_name)
+    return bool(name_words) and all(word in needle for word in name_words)
+
+
 def match_product(query: str, products: list[dict], report=lambda note: None) -> dict | None:
+    """query의 단어(용량 표기 제외)가 모두 든 상품을 찾고, 용량이 같은 쪽을 우선한다. 복수면 경고하고 첫 건."""
+    words = _words(query)
+    if not words:
+        return None
+    size = parse_amount(query)
+    plain_words = [word for word in words if parse_amount(word)[0] is None]
     needle = normalize_name(query)
     exact = [product for product in products if normalize_name(product["name"]) == needle]
-    partial = exact or [
-        product
-        for product in products
-        if needle in normalize_name(product["name"]) or normalize_name(product["name"]) in needle
-    ]
-    if not partial:
+    candidates = exact or [product for product in products if _matches(plain_words, product["name"], needle)]
+    if not candidates:
         return None
-    if len(partial) > 1:
-        names = ", ".join(product["name"] for product in partial)
-        report(f"페어 매칭 모호: {query!r}이 {len(partial)}건과 맞아 첫 건을 쓴다 ({names})")
-    return partial[0]
+    if len(candidates) > 1 and size[0] is not None:
+        same_size = [product for product in candidates if (product.get("amount"), product.get("amount_unit")) == size]
+        if same_size:
+            candidates = same_size
+    if len(candidates) > 1:
+        names = ", ".join(product["name"] for product in candidates)
+        report(f"페어 매칭 모호: {query!r}이 {len(candidates)}건과 맞아 첫 건을 쓴다 ({names})")
+    return candidates[0]
 
 
 def resolve_side(side: PairSide, products: list[dict], report=lambda note: None) -> dict | None:

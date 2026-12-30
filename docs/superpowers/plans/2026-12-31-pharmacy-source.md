@@ -2,6 +2,8 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
+**상태:** Task 1~8은 2026-12-31에 인라인으로 실행을 마쳤다. 실행 중 바뀐 결정: Long Châu·발키리 수집은 카테고리 크롤·랭킹 대신 "페어 query별 검색(서버 렌더링)"으로 갔다(Long Châu의 "Xem thêm"는 XHR이라 `?page=`가 무시되고, 발키리 검색은 `/search?term=`이 서버 렌더링이다). Long Châu는 처방약(ED 제네릭·Differin) 가격을 공개하지 않아 그 페어의 VN 가격은 NULL이다. 웹은 `mise run test-web`(Node 스모크)으로 검증한다. 아래 Task 본문은 작성 시점의 계획이며 실제 구현과 다른 곳은 커밋 메시지를 따른다.
+
 **Goal:** 한국 약국 두 소스(발키리·하나약국)와 베트남 Long Châu의 큐레이션 페어 15쌍(ED약 5종 + 영상 피부과템 10개)을 1:1로 수집해 SQLite와 D1에 저장하고, 웹 약국 탭에서 가격 비교·사기 좋은 등급·단량 가격을 나란히 보여준다.
 
 **Architecture:** `src/duoc_hoi/pharmacy/pairs.py`가 큐레이션 페어 테이블과 이름 매칭을, `scrape.py`가 세 소스 수집(데카트론의 `BrowserFetcher` 재사용)·페어링·저장을, `sync.py`가 D1 반영을 맡는다. 웹은 Pages Function에 약국 탭을 추가해 `pharmacy_compare` view를 읽는다.
