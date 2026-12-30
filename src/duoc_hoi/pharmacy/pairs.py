@@ -25,23 +25,25 @@ class Pair:
     vn: PairSide
 
 
-# query는 가설이다. 첫 수집 결과로 다듬고, 이름으로 못 찾으면 url로 직접 가리킨다.
+# query는 첫 수집(2026-12-31)으로 확정한 값이다. 발키리·Long Châu 둘 다 검색이 퍼지해서 용량까지 적는다.
+# 발키리에 없는 것: 센시데일리·디페린크림·더마포르테·후시코트·타이거밤 화이트. Long Châu에 없는 것: 센시데일리·더마포르테·후시코트·비아핀.
+# Long Châu는 처방약(ED 제네릭·Differin) 가격을 공개하지 않아 그 페어의 VN 가격은 비어 있다.
 PAIRS = (
-    Pair("viagra", "ed", "브랜드약 대 제네릭, 성분 기준 비교", PairSide(query="비아그라"), PairSide(query="sildenafil")),
-    Pair("cialis", "ed", "브랜드약 대 제네릭, 성분 기준 비교", PairSide(query="시알리스"), PairSide(query="tadalafil")),
-    Pair("levitra", "ed", "브랜드약 대 제네릭, 성분 기준 비교", PairSide(query="레비트라"), PairSide(query="vardenafil")),
-    Pair("kamagra", "ed", "브랜드약 대 제네릭, 성분 기준 비교", PairSide(query="카마그라"), PairSide(query="sildenafil")),
-    Pair("priligy", "ed", "브랜드약 대 제네릭, VN 미판매 가능성", PairSide(query="프릴리지"), PairSide(query="dapoxetine")),
-    Pair("bepanthen-cream", "skin", "한국은 약국 최저가", PairSide(query="비판텐 연고 30g"), PairSide(query="bepanthen")),
-    Pair("bepanthen-sensidaily", "skin", "한국은 약국 최저가", PairSide(query="비판텐 센시데일리"), PairSide(query="sensidaily")),
-    Pair("diphen-cream", "skin", "용량 차이(한국 15g 대 VN 30g)", PairSide(query="디페린크림"), PairSide(query="diphen")),
-    Pair("dermaforte", "skin", "한국은 약국 최저가", PairSide(query="더마포르테"), PairSide(query="dermaforte")),
-    Pair("dermatics-ultra", "skin", "한국은 약국 최저가", PairSide(query="더마틱스울트라"), PairSide(query="dermatics")),
-    Pair("hushicot", "skin", "한국 미판매 예상", PairSide(query="후시코트"), PairSide(query="hushicot")),
-    Pair("viapin", "skin", "용량 차이(한국 50g 대 VN 100g)", PairSide(query="비아핀"), PairSide(query="viapin")),
-    Pair("voltaren-emulgel", "skin", "한국은 약국 최저가", PairSide(query="볼타렌 에멀겔"), PairSide(query="voltaren")),
-    Pair("tigerbalm-white", "skin", "한국은 약국 최저가", PairSide(query="타이거밤 화이트"), PairSide(query="tiger balm")),
-    Pair("canesten-cream", "skin", "한국은 약국 최저가", PairSide(query="카네스텐크림"), PairSide(query="canesten")),
+    Pair("viagra", "ed", "브랜드약(한국 1+1 60정) 대 제네릭, 성분 기준 비교. Long Châu는 처방약 가격 미공개", PairSide(query="비아그라"), PairSide(query="Sildenafil 50 DHG")),
+    Pair("cialis", "ed", "브랜드약(한국 1+1 60정) 대 제네릭, 성분 기준 비교. Long Châu는 처방약 가격 미공개", PairSide(query="시알리스"), PairSide(query="Tadalafil 20mg Davipharm")),
+    Pair("levitra", "ed", "브랜드약(한국 1+1 60정) 대 제네릭, 성분 기준 비교. Long Châu는 처방약 가격 미공개", PairSide(query="레비트라"), PairSide(query="Levina 20mg")),
+    Pair("kamagra", "ed", "한국은 젤 7팩+7팩, 베트남은 실데나필 정제. 제형이 다르고 Long Châu는 처방약 가격 미공개", PairSide(query="카마그라"), PairSide(query="Erecfil-100")),
+    Pair("priligy", "ed", "브랜드약 대 제네릭(다포세틴), 성분 기준 비교. Long Châu는 처방약 가격 미공개", PairSide(query="프릴리지"), PairSide(query="Priligy 30mg")),
+    Pair("bepanthen-cream", "skin", "한국은 약국 최저가, 베트남은 Bepanthen Balm 30g", PairSide(query="비판텐 연고 30g"), PairSide(query="Bepanthen Balm")),
+    Pair("bepanthen-sensidaily", "skin", "두 소스 모두 미판매", PairSide(query="비판텐 센시데일리"), PairSide(query="sensidaily")),
+    Pair("diphen-cream", "skin", "한국은 처방약이라 발키리에 없음. 베트남 Differin 30g도 처방약이라 가격 미공개", PairSide(query="디페린크림"), PairSide(query="Differin")),
+    Pair("dermaforte", "skin", "두 소스 모두 미판매", PairSide(query="더마포르테"), PairSide(query="dermaforte")),
+    Pair("dermatics-ultra", "skin", "더마틱스 울트라겔 15g 대 Dermatix Ultra 15g", PairSide(query="더마틱스 울트라겔 15g"), PairSide(query="Dermatix Ultra")),
+    Pair("hushicot", "skin", "두 소스 모두 미판매", PairSide(query="후시코트"), PairSide(query="hushicot")),
+    Pair("viapin", "skin", "한국 약국 최저가. 베트남 Long Châu 미판매", PairSide(query="비아핀 에멀젼"), PairSide(query="viapin")),
+    Pair("voltaren-emulgel", "skin", "한국 50g 대 베트남 20g이라 단량 가격으로 본다. 한국은 약국 최저가", PairSide(query="볼타렌 에멀겔"), PairSide(query="Voltaren Emulgel")),
+    Pair("tigerbalm-white", "skin", "발키리에 없음. 베트남 Tiger Balm White 30g", PairSide(query="타이거밤 화이트"), PairSide(query="Tiger Balm White")),
+    Pair("canesten-cream", "skin", "카네스텐 크림 20g. 한국은 약국 최저가", PairSide(query="카네스텐 크림 20g"), PairSide(query="Canesten Cream")),
 )
 
 

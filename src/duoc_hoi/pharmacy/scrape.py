@@ -8,6 +8,7 @@ import json
 import random
 import re
 import sqlite3
+import sys
 import time
 import urllib.parse
 from datetime import datetime
@@ -362,3 +363,40 @@ def store(db_path: Path, products: list[dict], pair_rows: list[dict], rates: dic
             "ON CONFLICT(rate_date) DO UPDATE SET captured_at = excluded.captured_at, rates_json = excluded.rates_json",
             (rate_date, rates["captured_at"], rates_json),
         )
+
+
+def main() -> None:
+    # playwright는 실행 시점에만 필요하다.
+    from duoc_hoi.decathlon.fetchers import BrowserFetcher
+
+    captured_at = datetime.now().astimezone().isoformat(timespec="seconds")
+    rates = decathlon.fetch_rates()
+    started = time.time()
+    products = []
+    with BrowserFetcher() as fetcher:
+
+        def report(note: str) -> None:
+            print(f"{note}\n{fetcher.diagnostics()}", file=sys.stderr, flush=True)
+
+        steps = (
+            ("longchau", lambda: collect_longchau(fetcher, [pair.vn.query for pair in PAIRS if pair.vn.query], captured_at, report=report)),
+            ("barkiri", lambda: collect_barkiri(fetcher, [pair.kr.query for pair in PAIRS if pair.kr.query], captured_at, report=report)),
+            ("hanamedi", lambda: collect_hanamedi(fetcher, captured_at, report=report)),
+        )
+        for label, collect in steps:
+            products += collect()
+            print(f"{label} 수집 완료: 누적 {len(products)}건, {time.time() - started:.0f}초", flush=True)
+        pair_rows = build_pairs(products, report=report)
+    store(DB_PATH, products, pair_rows, {"captured_at": captured_at, "rates": rates})
+    with sqlite3.connect(DB_PATH) as conn:
+        counts = dict(conn.execute("SELECT source, COUNT(*) FROM pharmacy_product GROUP BY source").fetchall())
+        worth = conn.execute("SELECT COUNT(*) FROM pharmacy_compare WHERE grade IS NOT NULL").fetchone()[0]
+    matched = [row["pair_id"] for row in pair_rows if row["matched"]]
+    print(f"소스별 건수: {counts}")
+    print(f"페어 {len(pair_rows)}개 중 양쪽 매칭 {len(matched)}개, 한쪽이라도 없음: {[row['pair_id'] for row in pair_rows if not row['matched']]}")
+    print(f"사기 좋은 페어(한국보다 10% 이상 싼 것) {worth}개, 1 USD = {rates['KRW']} KRW = {rates['VND']} VND")
+    print(f"DB: {DB_PATH}")
+
+
+if __name__ == "__main__":
+    main()

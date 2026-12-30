@@ -44,6 +44,14 @@ run = [
   'uv run --locked --python "$(mise which python)" python -m duoc_hoi.decathlon.scrape',
 ]
 
+[tasks.210-pharmacy]
+alias = "pharmacy"
+description = "Chrome이 준비되면 실행 · 페어 목록으로 한국 약국(발키리·하나약국)과 Long Châu 가격을 수집해 SQLite에 저장"
+run = [
+  "mkdir -p data",
+  'uv run --locked --python "$(mise which python)" python -m duoc_hoi.pharmacy.scrape',
+]
+
 [tasks.290-check-db]
 alias = "check-db"
 description = "수집 후 로컬 SQLite 무결성 검사"

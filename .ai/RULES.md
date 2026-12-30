@@ -17,6 +17,7 @@
 | Test 1개 | `mise run test -- tests/test_decathlon_scrape.py::SearchTest::test_returns_data_on_200` |
 | 이름으로 선택 | `mise run test -- -k PriceRanges` |
 | 전체 수집 | `mise run start` |
+| 약국 수집 (발키리·하나약국·Long Châu) | `mise run pharmacy` |
 | 로컬 DB 백업 | `mise run backup` |
 | D1 환율 이력 내려받기 | `mise run pull-fx` |
 | 로컬 상품·catalog D1 올리기 | `mise run push-catalog` |
