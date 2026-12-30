@@ -94,7 +94,7 @@ PHARMACY_PRODUCT_COLUMNS = (
 PAIR_COLUMNS = ("pair_id", "category", "note", "kr_product_id", "vn_product_id", "matched")
 
 # 용량으로 셀 단위 어휘. 강도 표기(mg)는 넣지 않는다 — "500mg"은 용량이 아니라 함량이다.
-UNIT_WORDS = {"g": "g", "ml": "ml", "cái": "개", "viên": "정", "정": "정", "포": "포", "개": "개"}
+UNIT_WORDS = {"g": "g", "ml": "ml", "cái": "개", "viên": "정", "정": "정", "포": "포", "개": "개", "팩": "개", "캡슐": "개", "매": "개"}
 _AMOUNT = re.compile(r"(\d+(?:[.,]\d+)?)\s*(" + "|".join(re.escape(word) for word in UNIT_WORDS) + r")", re.IGNORECASE)
 
 
@@ -255,6 +255,62 @@ def collect_barkiri(fetcher, queries: list[str], captured_at: str, pause=time.sl
         pause(random.uniform(*PAUSE_RANGE))
     if not rows:
         raise RuntimeError("발키리 상품 목록을 찾을 수 없음")
+    return rows
+
+
+# ---- 하나약국 ----
+
+HANAMEDI_BASE = "https://hanamedi.com"
+HANAMEDI_BLOCK = re.compile(r'<section[^>]*id="([^"]+)"|<article[^>]*id="(product-\d+)"[^>]*>(.*?)</article>', re.S)
+HANAMEDI_MODAL = re.compile(r"openOrderModal\('([^']*)',\s*'([\d,]+)원',\s*'([^']*)'\)")
+HANAMEDI_COUNT = re.compile(r"(\d+)\s*(정|캡슐|팩|매|개|포)")
+
+
+def hanamedi_row(external_id: str, card: str, section: str, base_url: str, captured_at: str) -> dict | None:
+    """1+1 기획전 카드: 취소선은 정가, 주문 버튼의 인자가 판매가다. "30정+30정"은 1+1이라 60정으로 센다."""
+    modal = HANAMEDI_MODAL.search(card)
+    if not modal:
+        return None
+    name, price, image = modal.groups()
+    counts = HANAMEDI_COUNT.findall(name)
+    unit = f"{sum(int(count) for count, _ in counts)}{counts[0][1]}" if counts else None
+    amount, amount_unit = parse_amount(unit)
+    return {
+        "source": "hanamedi",
+        "external_id": external_id,
+        "name": name,
+        "brand": re.sub(r"[\d(].*$", "", name).strip(),
+        "price": float(price.replace(",", "")),
+        "price_high": None,
+        "unit": unit,
+        "amount": amount,
+        "amount_unit": amount_unit,
+        "category": section,
+        "url": f"{base_url}/#{external_id}",
+        "image_url": urllib.parse.urljoin(base_url, image) if image else None,
+        "scraped_at": captured_at,
+    }
+
+
+def parse_hanamedi_listing(html: str, base_url: str, captured_at: str, report=lambda note: None) -> list[dict]:
+    rows, section = [], None
+    for section_id, external_id, card in HANAMEDI_BLOCK.findall(html):
+        if section_id:
+            section = section_id
+            continue
+        row = hanamedi_row(external_id, card, section, base_url, captured_at)
+        if row is None:
+            report(f"하나약국 가격 없는 카드: {external_id}")
+        else:
+            rows.append(row)
+    return rows
+
+
+def collect_hanamedi(fetcher, captured_at: str, report=lambda note: None) -> list[dict]:
+    """홈 페이지 하나에 1+1 기획전 상품이 다 실려 있다."""
+    rows = parse_hanamedi_listing(get_html(fetcher, HANAMEDI_BASE), HANAMEDI_BASE, captured_at, report)
+    if not rows:
+        raise RuntimeError("하나약국 상품을 찾을 수 없음")
     return rows
 
 

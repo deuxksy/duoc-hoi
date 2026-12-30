@@ -45,6 +45,9 @@ class ParseAmountTest(unittest.TestCase):
         self.assertEqual(scrape.parse_amount("Hộp 12 Cái"), (12.0, "개"))
         self.assertEqual(scrape.parse_amount("30정"), (30.0, "정"))
         self.assertEqual(scrape.parse_amount("Hộp 1 vỉ 4 viên"), (4.0, "정"))
+        self.assertEqual(scrape.parse_amount("7팩"), (7.0, "개"))
+        self.assertEqual(scrape.parse_amount("30캡슐"), (30.0, "개"))
+        self.assertEqual(scrape.parse_amount("10매"), (10.0, "개"))
 
     def test_unparsable(self):
         self.assertEqual(scrape.parse_amount("Tuýp"), (None, None))
@@ -357,6 +360,65 @@ class BarkiriCollectTest(unittest.TestCase):
 
         self.assertEqual([row["external_id"] for row in rows], ["p97"])
         self.assertTrue(any("p1701" in note for note in notes), notes)
+
+
+def hanamedi_card(external_id, name, price, image="/img/product/2.webp"):
+    onclick = f"openOrderModal('{name}', '{price:,}원', '{image}')" if price is not None else ""
+    bold = f'<span class="font-extrabold">{price:,}<span>원</span></span>' if price is not None else ""
+    return (
+        f'<article id="{external_id}" class="group bg-slate-50">'
+        f'<span class="text-blue-600">남성 활력 강화</span><h3 class="font-bold text-slate-900">{name}</h3>'
+        f'<span class="line-through">300,000원</span>{bold}'
+        f'<button onclick="{onclick}">주문하기</button></article>'
+    )
+
+
+def hanamedi_home_html(cards, section="male-vitality"):
+    return f'<html><body><section id="{section}"><div class="grid">{"".join(cards)}</div></section></body></html>'
+
+
+class HanamediParseTest(unittest.TestCase):
+    def test_prefers_sale_price(self):
+        html = hanamedi_home_html([hanamedi_card("product-2", "비아그라 30정+비아그라 30정", 160000)])
+
+        row = scrape.parse_hanamedi_listing(html, "https://hanamedi.com", "2026-12-31T10:00:00+09:00", report=lambda note: None)[0]
+
+        self.assertEqual((row["price"], row["price_high"]), (160000.0, None))
+
+    def test_parses_name_unit_and_links(self):
+        html = hanamedi_home_html([hanamedi_card("product-2", "비아그라 30정+비아그라 30정", 160000)])
+
+        row = scrape.parse_hanamedi_listing(html, "https://hanamedi.com", "2026-12-31T10:00:00+09:00", report=lambda note: None)[0]
+
+        self.assertEqual((row["source"], row["external_id"]), ("hanamedi", "product-2"))
+        self.assertEqual((row["name"], row["brand"]), ("비아그라 30정+비아그라 30정", "비아그라"))
+        self.assertEqual((row["unit"], row["amount"], row["amount_unit"]), ("60정", 60.0, "정"))
+        self.assertEqual((row["url"], row["image_url"]), ("https://hanamedi.com/#product-2", "https://hanamedi.com/img/product/2.webp"))
+        self.assertEqual((row["category"], row["scraped_at"]), ("male-vitality", "2026-12-31T10:00:00+09:00"))
+
+    def test_skips_cards_without_price(self):
+        html = hanamedi_home_html([hanamedi_card("product-2", "비아그라 30정+비아그라 30정", 160000), hanamedi_card("product-9", "아이코스 30캡슐+30캡슐", None)])
+        notes = []
+
+        rows = scrape.parse_hanamedi_listing(html, "https://hanamedi.com", "2026-12-31T10:00:00+09:00", report=notes.append)
+
+        self.assertEqual([row["external_id"] for row in rows], ["product-2"])
+        self.assertTrue(any("product-9" in note for note in notes), notes)
+
+
+class HanamediCollectTest(unittest.TestCase):
+    def test_fetches_home_once(self):
+        pages = {"https://hanamedi.com": hanamedi_home_html([hanamedi_card("product-2", "비아그라 30정+비아그라 30정", 160000)])}
+        fetcher = ScriptedFetcher(pages)
+
+        rows = scrape.collect_hanamedi(fetcher, "2026-12-31T10:00:00+09:00", report=lambda note: None)
+
+        self.assertEqual([row["external_id"] for row in rows], ["product-2"])
+        self.assertEqual(fetcher.requests, ["https://hanamedi.com"])
+
+    def test_stops_when_no_products(self):
+        with self.assertRaisesRegex(RuntimeError, "하나약국"):
+            scrape.collect_hanamedi(ScriptedFetcher({"https://hanamedi.com": "<html></html>"}), "2026-12-31T10:00:00+09:00")
 
     def test_stops_on_empty_discovery(self):
         pages = {"https://barkiri.com/search?term=%ED%83%80%EC%9D%B4%EA%B1%B0%EB%B0%A4": barkiri_search_html([])}
