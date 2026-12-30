@@ -1,10 +1,12 @@
-"""pharmacy scrape.py의 스키마·저장·비교 view 테스트 (네트워크·브라우저 없음)."""
+"""pharmacy scrape.py의 스키마·저장·수집기 테스트 (네트워크·브라우저 없음)."""
 
+import json
 import sqlite3
 import tempfile
 import unittest
 from pathlib import Path
 
+from duoc_hoi.decathlon.fetchers import PageError
 from duoc_hoi.pharmacy import pairs, scrape
 
 # 1 USD = 1,000 KRW = 10,000 VND, 즉 1 VND = 0.1 KRW
@@ -138,3 +140,122 @@ class StoreTest(unittest.TestCase):
 
         self.assertEqual((view["gram"]["kr_unit_price"], view["gram"]["vn_unit_price_krw"]), (1000.0, 800.0 / 30))
         self.assertEqual((view["mixed"]["kr_unit_price"], view["mixed"]["vn_unit_price_krw"]), (None, None))
+
+
+class ScriptedFetcher:
+    """미리 정한 응답 (HTML 또는 예외)을 순서대로 돌려주는 fetcher 대역. replies가 URL dict면 URL별로 돌려준다."""
+
+    def __init__(self, *replies):
+        self.by_url = isinstance(replies[0], dict) if replies else False
+        self.pages = replies[0] if self.by_url else None
+        self.replies = [] if self.by_url else list(replies)
+        self.requests = []
+
+    def html(self, url):
+        self.requests.append(url)
+        reply = self.pages[url] if self.by_url else self.replies.pop(0)
+        if isinstance(reply, Exception):
+            raise reply
+        return reply
+
+
+class GetHtmlTest(unittest.TestCase):
+    def test_retries_429_and_5xx_then_succeeds(self):
+        fetcher = ScriptedFetcher(PageError("HTTP 429", 429), PageError("HTTP 503", 503), "<html>ok</html>")
+        sleeps = []
+
+        html = scrape.get_html(fetcher, "https://example.test/a", sleep=sleeps.append)
+
+        self.assertEqual(html, "<html>ok</html>")
+        self.assertEqual(len(fetcher.requests), 3)
+        self.assertEqual(sleeps, [3, 10])
+
+    def test_gives_up_after_three_retries(self):
+        fetcher = ScriptedFetcher(*[PageError("HTTP 500", 500)] * 4)
+        sleeps = []
+
+        with self.assertRaises(PageError):
+            scrape.get_html(fetcher, "https://example.test/a", sleep=sleeps.append)
+
+        self.assertEqual(len(fetcher.requests), 4)
+        self.assertEqual(sleeps, [3, 10, 30])
+
+    def test_does_not_retry_other_errors(self):
+        for error in (PageError("HTTP 404", 404), RuntimeError("차단 가능성")):
+            with self.subTest(error=error):
+                fetcher = ScriptedFetcher(error, "<html>never</html>")
+                sleeps = []
+
+                with self.assertRaises(type(error)):
+                    scrape.get_html(fetcher, "https://example.test/a", sleep=sleeps.append)
+
+                self.assertEqual(len(fetcher.requests), 1)
+                self.assertEqual(sleeps, [])
+
+
+def longchau_item(slug, name, price, spec, *, brand="Bayer", final=None):
+    return {
+        "sku": "00000001",
+        "name": name.upper(),
+        "webName": name,
+        "image": f"https://cdn.example/{slug}.jpg",
+        "slug": slug,
+        "specification": spec,
+        "brand": brand,
+        "category": [{"name": "Thuốc", "slug": "thuoc"}],
+        "price": {"measureUnitName": "Hộp", "price": price, "discount": {"finalPrice": price if final is None else final, "price": price, "discountPrice": 0}},
+    }
+
+
+def longchau_search_html(products, keyword="sildenafil"):
+    data = {"props": {"pageProps": {"keyword": keyword, "initProducts": {"products": products, "totalCount": len(products)}}}}
+    return f'<html><head></head><body><script id="__NEXT_DATA__" type="application/json">{json.dumps(data, ensure_ascii=False)}</script></body></html>'
+
+
+VIAGRA = longchau_item("thuoc/viagra-100mg-pfizer-1x1-19983.html", "Thuốc Viagra 100mg Viatris điều trị rối loạn cương dương (1 vỉ x 1 viên)", None, "Hộp 1 Vỉ x 1 Viên", brand="VIATRIS")
+CANESTEN = longchau_item("thuoc/canesten-cream-4398.html", "Kem bôi Canesten Cream Bayer điều trị nấm da, nấm men (20g)", 59000, "Tuýp X 20g", final=49000)
+DAYGRA = longchau_item("thuoc/daygra-50-4066.html", "Thuốc Daygra 50 Abbott điều trị rối loạn cương dương (4 viên)", None, "Hộp 4 Viên", brand="Abbott")
+
+
+class LongchauParseTest(unittest.TestCase):
+    def test_parses_search_results(self):
+        rows = scrape.parse_longchau_search(longchau_search_html([CANESTEN, VIAGRA]), "2026-12-31T10:00:00+09:00")
+
+        canesten, viagra = rows
+        self.assertEqual(canesten["source"], "longchau")
+        self.assertEqual(canesten["external_id"], "thuoc/canesten-cream-4398.html")
+        self.assertEqual(canesten["name"], "Kem bôi Canesten Cream Bayer điều trị nấm da, nấm men (20g)")
+        self.assertEqual((canesten["price"], canesten["price_high"]), (49000.0, None))
+        self.assertEqual((canesten["unit"], canesten["amount"], canesten["amount_unit"]), ("Tuýp X 20g", 20.0, "g"))
+        self.assertEqual(canesten["url"], "https://nhathuoclongchau.com.vn/thuoc/canesten-cream-4398.html")
+        self.assertEqual((canesten["brand"], canesten["category"], canesten["scraped_at"]), ("Bayer", "thuoc", "2026-12-31T10:00:00+09:00"))
+        self.assertEqual((viagra["price"], viagra["amount"], viagra["amount_unit"]), (None, 1.0, "정"))
+
+    def test_raises_when_page_has_no_data(self):
+        with self.assertRaisesRegex(RuntimeError, "NEXT_DATA"):
+            scrape.parse_longchau_search("<html></html>", "2026-12-31T10:00:00+09:00")
+        with self.assertRaisesRegex(RuntimeError, "검색 결과"):
+            scrape.parse_longchau_search(longchau_search_html([], keyword="zzz").replace("initProducts", "something"), "2026-12-31T10:00:00+09:00")
+
+
+class LongchauCollectTest(unittest.TestCase):
+    def test_searches_each_unique_query_and_dedupes(self):
+        pages = {
+            "https://nhathuoclongchau.com.vn/tim-kiem?s=sildenafil": longchau_search_html([VIAGRA, DAYGRA]),
+            "https://nhathuoclongchau.com.vn/tim-kiem?s=tiger+balm": longchau_search_html([CANESTEN, VIAGRA], keyword="tiger balm"),
+        }
+        fetcher = ScriptedFetcher(pages)
+        pauses, notes = [], []
+
+        rows = scrape.collect_longchau(fetcher, ["sildenafil", "tiger balm", "sildenafil"], "2026-12-31T10:00:00+09:00", pause=pauses.append, report=notes.append)
+
+        self.assertEqual(sorted(row["external_id"] for row in rows), sorted([VIAGRA["slug"], DAYGRA["slug"], CANESTEN["slug"]]))
+        self.assertEqual(fetcher.requests, list(pages))
+        self.assertEqual(len(pauses), 2)
+        self.assertTrue(any("sildenafil" in note and "2건" in note for note in notes), notes)
+
+    def test_stops_when_nothing_found(self):
+        fetcher = ScriptedFetcher({"https://nhathuoclongchau.com.vn/tim-kiem?s=zzz": longchau_search_html([], keyword="zzz")})
+
+        with self.assertRaisesRegex(RuntimeError, "Long Châu"):
+            scrape.collect_longchau(fetcher, ["zzz"], "2026-12-31T10:00:00+09:00", pause=lambda seconds: None)

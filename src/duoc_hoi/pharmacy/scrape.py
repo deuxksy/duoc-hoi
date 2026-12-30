@@ -5,8 +5,11 @@
 """
 
 import json
+import random
 import re
 import sqlite3
+import time
+import urllib.parse
 from datetime import datetime
 from pathlib import Path
 
@@ -102,6 +105,88 @@ def parse_amount(unit: str | None) -> tuple[float | None, str | None]:
         return None, None
     value, word = matches[-1]
     return float(value.replace(",", ".")), UNIT_WORDS[word.lower()]
+
+
+# ---- 공통 요청 규칙 ----
+
+RETRY_DELAYS = (3, 10, 30)
+PAUSE_RANGE = (0.7, 1.6)
+NEXT_DATA = re.compile(r'<script id="__NEXT_DATA__" type="application/json"[^>]*>(.*?)</script>', re.S)
+
+
+def get_html(fetcher, url: str, sleep=time.sleep) -> str:
+    """429·5xx는 3·10·30초 뒤 최대 세 번 다시 연다. 그 밖의 오류는 그대로 던진다."""
+    for attempt in range(len(RETRY_DELAYS) + 1):
+        try:
+            return fetcher.html(url)
+        except RuntimeError as exc:
+            status = getattr(exc, "status", None)
+            retryable = status == 429 or (status is not None and 500 <= status < 600)
+            if not retryable or attempt == len(RETRY_DELAYS):
+                raise
+            sleep(RETRY_DELAYS[attempt])
+
+
+def next_data(html: str) -> dict:
+    match = NEXT_DATA.search(html)
+    if not match:
+        raise RuntimeError("페이지에 __NEXT_DATA__가 없음")
+    return json.loads(match.group(1))
+
+
+# ---- Long Châu ----
+
+LONGCHAU_BASE = "https://nhathuoclongchau.com.vn"
+
+
+def longchau_row(item: dict, captured_at: str) -> dict:
+    price = item.get("price") or {}
+    sell = (price.get("discount") or {}).get("finalPrice")
+    if sell is None:
+        sell = price.get("price")
+    specification = item.get("specification")
+    amount, amount_unit = parse_amount(specification)
+    categories = item.get("category") or []
+    return {
+        "source": "longchau",
+        "external_id": item["slug"],
+        "name": item.get("webName") or item["name"],
+        "brand": item.get("brand"),
+        "price": float(sell) if sell is not None else None,
+        "price_high": None,
+        "unit": specification,
+        "amount": amount,
+        "amount_unit": amount_unit,
+        "category": categories[0]["slug"] if categories else None,
+        "url": f"{LONGCHAU_BASE}/{item['slug']}",
+        "image_url": item.get("image"),
+        "scraped_at": captured_at,
+    }
+
+
+def parse_longchau_search(html: str, captured_at: str) -> list[dict]:
+    """검색 페이지(/tim-kiem?s=)는 서버 렌더링이라 __NEXT_DATA__에 상품 16건이 그대로 있다. 처방약은 가격이 없다(None)."""
+    page = next_data(html)["props"]["pageProps"]
+    if "initProducts" not in page:
+        raise RuntimeError("Long Châu 검색 결과를 찾을 수 없음")
+    return [longchau_row(item, captured_at) for item in page["initProducts"].get("products") or []]
+
+
+def collect_longchau(fetcher, queries: list[str], captured_at: str, pause=time.sleep, report=lambda note: None) -> list[dict]:
+    """페어의 VN query마다 한 번 검색한다. 수집 단위는 페어라 카테고리 크롤은 하지 않는다."""
+    rows, seen = [], set()
+    for query in dict.fromkeys(queries):
+        url = f"{LONGCHAU_BASE}/tim-kiem?{urllib.parse.urlencode({'s': query})}"
+        products = parse_longchau_search(get_html(fetcher, url), captured_at)
+        report(f"longchau 검색 {query!r}: {len(products)}건")
+        for product in products:
+            if product["external_id"] not in seen:
+                seen.add(product["external_id"])
+                rows.append(product)
+        pause(random.uniform(*PAUSE_RANGE))
+    if not rows:
+        raise RuntimeError("Long Châu 상품을 하나도 찾지 못함")
+    return rows
 
 
 def build_pairs(products: list[dict], pairs=PAIRS, report=lambda note: None) -> list[dict]:

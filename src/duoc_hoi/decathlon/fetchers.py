@@ -31,6 +31,14 @@ def is_allowed(request) -> bool:
     return request.resource_type == "document" or urllib.parse.urlsplit(request.url).hostname.endswith(".algolia.net")
 
 
+class PageError(RuntimeError):
+    """페이지를 열지 못했다. status는 HTTP 상태코드(알 수 없으면 None)라서 호출자가 재시도 여부를 정할 수 있다."""
+
+    def __init__(self, message: str, status: int | None = None):
+        super().__init__(message)
+        self.status = status
+
+
 class BrowserFetcher:
     """with BrowserFetcher() as fetcher: html = fetcher.html(url); status, data = fetcher.post_json(url, headers, body)
 
@@ -64,7 +72,7 @@ class BrowserFetcher:
         response = self._page.goto(url, wait_until="domcontentloaded", timeout=30000)
         status = response.status if response else None
         if status != 200 or response.headers.get("cf-mitigated") == "challenge":
-            raise RuntimeError(f"페이지를 열 수 없음 (차단 가능성): {url} HTTP {status}")
+            raise PageError(f"페이지를 열 수 없음 (차단 가능성): {url} HTTP {status}", status=status)
         return self._page.content()
 
     def post_json(self, url: str, headers: dict, body: dict, timeout_ms: int = 60000) -> tuple[int, dict | None]:
