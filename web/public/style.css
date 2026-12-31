@@ -47,7 +47,9 @@ small { display: block; margin-top: 2px; }
 small, .muted { color: var(--muted); }
 .discount { color: var(--accent); }
 .grade { color: var(--accent); font-weight: 700; margin-left: 6px; white-space: nowrap; }
-.unit-price, .pair-note { display: block; }
+.unit-price { display: block; }
+/* 페어 설명은 한 줄로 줄이고 전체는 title에. width:0·min-width:100%은 표 칸이 긴 문구 너비로 늘어나는 것을 막는 트릭이다. */
+.pair-note { display: block; width: 0; min-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .price-arrow-down { color: #1d4ed8; }
 .price-arrow-up { color: #b91c1c; }
 .pagination { justify-content: center; gap: 14px; padding: 15px; border-top: 1px solid var(--line); }
