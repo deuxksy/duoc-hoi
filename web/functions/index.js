@@ -2,7 +2,7 @@ import { languages, locales } from "../i18n.js";
 
 const pageSize = 25;
 const cacheTtlSeconds = 604_800;
-const renderVersion = 25;
+const renderVersion = 27;
 const runningBrands = ["KIPRUN", "KALENJI", "EVADICT"];
 const defaultBrand = runningBrands[0];
 const vietnamPriceSort = { label: "byPrice", order: "vn_price IS NULL, vn_price, model_id" };
@@ -165,7 +165,7 @@ function pharmacyRow(row, copy) {
     ? `<span class="grade" aria-label="${copy.grade} ${row.grade}">★${row.grade}</span>`
     : row.in_kr && !row.in_vn ? `<small>${copy.krOnly}</small>` : row.in_vn && !row.in_kr ? `<small>${copy.vnOnly}</small>` : "";
   return `<tr>
-          <td class="product"><div class="product-details">${productName(row)}<small>${escape(categoryLabel(row.category, copy))}</small>${row.note ? `<small class="pair-note" title="${escape(row.note)}">${escape(row.note)}</small>` : ""}</div></td>
+          <td class="product"><div class="product-details"><div>${productName(row)}<small>${escape(categoryLabel(row.category, copy))}</small>${row.note ? `<small class="pair-note" title="${escape(row.note)}">${escape(row.note)}</small>` : ""}</div></div></td>
           <td data-label="🇰🇷">${price(copy.number, row.kr_price, "₩", row.kr_url)}${unitPrice(copy, row.kr_unit_price, row.kr_amount, row.kr_amount_unit)}</td>
           <td data-label="🇻🇳">${vietnam}${unitPrice(copy, row.vn_unit_price_krw, row.vn_amount, row.vn_amount_unit)}</td>
           <td data-label="💵"><strong class="discount">${priceDifference(row.cheaper_pct, copy)}</strong>${badge}</td>

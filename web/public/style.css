@@ -48,8 +48,8 @@ small, .muted { color: var(--muted); }
 .discount { color: var(--accent); }
 .grade { color: var(--accent); font-weight: 700; margin-left: 6px; white-space: nowrap; }
 .unit-price { display: block; }
-/* 페어 설명은 한 줄로 줄이고 전체는 title에. width:0·min-width:100%은 표 칸이 긴 문구 너비로 늘어나는 것을 막는 트릭이다. */
-.pair-note { display: block; width: 0; min-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* 페어 설명은 한 줄로 줄이고 전체는 title에. 상품명과 같은 line-clamp 방식이라 표 칸이 긴 문구 너비로 늘어나지 않는다. */
+.pair-note { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 1; overflow: hidden; overflow-wrap: anywhere; }
 .price-arrow-down { color: #1d4ed8; }
 .price-arrow-up { color: #b91c1c; }
 .pagination { justify-content: center; gap: 14px; padding: 15px; border-top: 1px solid var(--line); }
@@ -72,6 +72,8 @@ small, .muted { color: var(--muted); }
   td[data-label] { flex: 1 0 auto; font-size: clamp(.72rem, 3.2vw, .875rem); }
   td[data-label]::before { content: attr(data-label); display: block; text-align: center; }
   td[data-label] small { display: inline; margin-left: 3px; }
+  /* 가격 칸은 판매가 한 줄, 단량 가격 한 줄로 */
+  td[data-label] .unit-price { display: block; margin-left: 0; }
   td[data-label] .local-price, .price-link-arrow { display: none; }
   @media (max-width: 360px) {
     td[data-label="💵"] small { display: block; margin-left: 0; }

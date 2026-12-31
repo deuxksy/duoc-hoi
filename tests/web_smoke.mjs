@@ -56,6 +56,7 @@ check(p.html.includes("피부") && p.html.includes("ED약"), "category labels");
 check(p.html.includes('href="https://barkiri.com/products/p97"') && p.html.includes('href="https://nhathuoclongchau.com.vn/x"'), "source links");
 check(p.html.includes("한국은 약국 최저가"), "note shown");
 check(p.html.includes('class="pair-note" title="한국은 약국 최저가"'), "full note kept in title for the truncated line");
+check(/<td class="product"><div class="product-details"><div><strong class="product-name">[^<]+<\/strong><small>[^<]+<\/small><small class="pair-note"/.test(p.html), "name, category and note stacked inside one wrapper (not flex items side by side)");
 check(!p.html.includes("undefined"), "no 'undefined' product name for a neither-side pair");
 check(p.log.some(([sql]) => sql.includes("in_kr OR in_vn")), "web hides pairs missing on both sides");
 check(p.html.includes('href="https://nhathuoclongchau.com.vn/y"'), "VN source link even when price is hidden");
