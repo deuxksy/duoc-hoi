@@ -16,8 +16,9 @@
 | Test 전체 | `mise run test` |
 | Test 1개 | `mise run test -- tests/test_decathlon_scrape.py::SearchTest::test_returns_data_on_200` |
 | 이름으로 선택 | `mise run test -- -k PriceRanges` |
-| 전체 수집 | `mise run start` |
-| 약국 수집 (발키리·하나약국·Long Châu·팜시티) | `mise run pharmacy` |
+| 전체 수집 (데카트론 + 약국, 차례로) | `mise run start` |
+| 데카트론만 수집 | `mise run decathlon` |
+| 약국 수집 (발키리·하나약국·메딕10·Long Châu·팜시티) | `mise run pharmacy` |
 | 웹 탭 스모크 (Node) | `mise run test-web` |
 | 로컬 DB 백업 | `mise run backup` |
 | D1 환율 이력 내려받기 | `mise run pull-fx` |
@@ -58,3 +59,4 @@ Test는 1초 미만에 끝난다. 전체 수집은 Google Chrome이 필요하고
 - `fx_rate`는 일 단위 이력을 쌓으므로 조회 시 항상 `ORDER BY rate_date DESC LIMIT 1`로 최신 행을 읽는다.
 - 큰 응답은 회선 상태에 따라 중간에 끊긴다. 1,000건씩 받던 2026-12-25에는 재시도로도 넘기지 못해 수집이 중단됐고, 그래서 250건씩 받는다. 검색 요청은 60초 안에 끝나지 않으면 실패로 보고 3·10·30초 뒤 최대 세 번 다시 보낸다. stderr의 `검색 API 재시도`는 정상 동작이다.
 - 저장소 폴더를 옮기거나 이름을 바꾸면 `.venv` 안의 script가 옛 경로를 남겨 `uv run`이 `Failed to spawn`으로 실패한다. `uv sync --reinstall`로 다시 설치한다.
+- 쿠팡 상품 페이지는 실제 Chrome으로도 403(Access Denied)이라 소스로 쓰지 않는다. 발키리에 없는 한국 제품은 JSON-LD를 내는 독립 몰 상품 페이지를 `PairSide(url=...)`로 가리켜 받는다. 팜시티 앱의 voucher가는 웹에 노출되지 않아 웹가만 받는다.

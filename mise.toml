@@ -38,7 +38,15 @@ run = 'uv sync --locked --python "$(mise which python)"'
 
 [tasks.200-start]
 alias = "start"
-description = "Chrome이 준비되면 실행 · 의존성 설치 후 상품을 수집해 SQLite에 저장"
+description = "Chrome이 준비되면 실행 · 데카트론과 약국 소스를 차례로 모두 수집해 SQLite에 저장"
+run = [
+  "mise run decathlon",
+  "mise run pharmacy",
+]
+
+[tasks.201-decathlon]
+alias = "decathlon"
+description = "Chrome이 준비되면 실행 · 데카트론 두 사이트 상품만 수집해 SQLite에 저장"
 run = [
   "mkdir -p data",
   'uv run --locked --python "$(mise which python)" python -m duoc_hoi.decathlon.scrape',
