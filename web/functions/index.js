@@ -2,9 +2,11 @@ import { languages, locales } from "../i18n.js";
 
 const pageSize = 25;
 const cacheTtlSeconds = 604_800;
-const renderVersion = 28;
+const renderVersion = 29;
 const runningBrands = ["KIPRUN", "KALENJI", "EVADICT"];
 const defaultBrand = runningBrands[0];
+// 약국 탭은 카테고리(ed·skin)로 거른다. 기본은 피부·상처 — 가격 비교가 실제로 되는 페어가 이쪽에 몰려 있다.
+const defaultCategory = "skin";
 const vietnamPriceSort = { label: "byPrice", order: "vn_price IS NULL, vn_price, model_id" };
 const pharmacyPriceSort = { label: "byPrice", order: "vn_price IS NULL, vn_price, pair_id" };
 const tabs = {
@@ -260,7 +262,7 @@ export async function onRequestGet({ request, env, waitUntil }) {
   const sorts = sortOptions(tab);
   const requestedSort = params.get("sort") ?? "";
   const sort = Object.hasOwn(sorts, requestedSort) ? requestedSort : "";
-  const requestedBrand = (params.get("brand") ?? (pharmacy ? "" : defaultBrand)).trim().slice(0, 100);
+  const requestedBrand = (params.get("brand") ?? (pharmacy ? defaultCategory : defaultBrand)).trim().slice(0, 100);
   const offset = (page - 1) * pageSize;
 
   const state = { lang, tab, query, brand: requestedBrand, sort, page };

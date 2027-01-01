@@ -63,7 +63,8 @@ check(!p.html.includes("undefined"), "no 'undefined' product name for a neither-
 check(p.log.some(([sql]) => sql.includes("in_kr OR in_vn")), "web hides pairs missing on both sides");
 check(p.html.includes('href="https://nhathuoclongchau.com.vn/y"'), "VN source link even when price is hidden");
 check(!p.html.includes("model_id"), "no model_id leak");
-check(!p.log.some(([sql]) => sql.includes("category = ?")), "no category filter by default");
+check(p.log.some(([sql, args]) => sql.includes("category = ?") && args.includes("skin")), "pharmacy tab defaults to the skin category");
+check(p.html.includes('<option value="skin" selected>'), "skin option is selected by default");
 
 const e = await get("/?tab=pharmacy&brand=ed");
 check(e.status === 200 && e.log.some(([sql, args]) => sql.includes("category = ?") && args.includes("ed")), "category filter bound");
