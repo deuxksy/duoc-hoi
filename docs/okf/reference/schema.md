@@ -1,3 +1,15 @@
+---
+type: Reference
+title: DB 스키마
+description: 상품·이미지·별점·환율·카탈로그 테이블과 비교 view 사양
+tags: [database, schema, sqlite, decathlon]
+status: draft
+sources:
+  - id: schema-ddl
+    resource: https://github.com/deuxksy/duoc-hoi/blob/main/src/duoc_hoi/decathlon/scrape.py
+    title: decathlon SCHEMA 상수 (src/duoc_hoi/decathlon/scrape.py)
+---
+
 # DB 스키마
 
 - [위치와 갱신](#위치와-갱신)
@@ -34,7 +46,7 @@ graph TD
   K --> T
 ```
 
-테이블은 5개이고 비교 view는 3개다.
+테이블은 5개이고 비교 view는 3개다.[^schema-ddl]
 
 | 이름 | 종류 | 내용 |
 | :--- | :--- | :--- |
@@ -182,3 +194,5 @@ Index 3개:
 
 - `worth_buying`: `price_comparison` 중 `in_kr`이 1이고 `in_vn`이 1이고 `cheaper_pct`가 10 이상이고 `kr_price`가 `vn_price_krw × 10` 이하인 행
 - `korea_absent`: `price_comparison` 중 `in_vn`이 1이고 `in_kr`이 0이고 `vn_availability`가 `Unavailable`이 아닌 행
+
+[^schema-ddl]: decathlon SCHEMA 상수 (src/duoc_hoi/decathlon/scrape.py)
