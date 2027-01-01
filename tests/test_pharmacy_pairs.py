@@ -133,3 +133,7 @@ class PairsSeedTest(unittest.TestCase):
         self.assertEqual(sorted(pair.pair_id for pair in pairs.PAIRS if pair.vn.url), ["bepanthen-sensidaily", "cialis", "cialis-5", "viagra", "viagra-100"])
         self.assertTrue(all("pharmacity.vn/" in pair.vn.url for pair in pairs.PAIRS if pair.vn.url))
         self.assertIn("pharmacity", pairs.VN_SOURCES)
+        # 발키리에 없는 병행수입품(비판텐 센시데일리)은 한국 온라인 몰 상품을 URL로 가리킨다.
+        self.assertEqual([pair.pair_id for pair in pairs.PAIRS if pair.kr.url], ["bepanthen-sensidaily"])
+        self.assertTrue(all("medic10.com/" in pair.kr.url for pair in pairs.PAIRS if pair.kr.url))
+        self.assertIn("medic10", pairs.KR_SOURCES)

@@ -7,7 +7,7 @@
 import re
 from dataclasses import dataclass
 
-KR_SOURCES = ("barkiri", "hanamedi")
+KR_SOURCES = ("barkiri", "hanamedi", "medic10")
 VN_SOURCES = ("longchau", "pharmacity")
 
 
@@ -28,6 +28,7 @@ class Pair:
 
 # query는 첫 수집(2026-12-31)으로 확정한 값이다. 검색이 퍼지해서 용량까지 적는다 — 매칭은 query의 단어가 모두 들고
 # 용량(amount·unit)이 같은 후보를 우선한다. 발키리에 없는 것: 센시데일리·디페린크림·더마포르테·후시코트·타이거밤 화이트.
+# 센시데일리는 발키리 대신 한국 온라인 몰(메딕10) 상품 페이지를 URL로 가리킨다.
 # Long Châu에 없는 것: 센시데일리·더마포르테·후시코트·비아핀. Long Châu는 처방약(ED 제네릭·Differin) 가격을 공개하지 않아서
 # ED 제네릭은 가격을 공개하는 팜시티 상품 페이지를 URL로 직접 가리킨다(팜시티 검색은 클라이언트 전용이다).
 PAIRS = (
@@ -39,7 +40,7 @@ PAIRS = (
     Pair("kamagra", "ed", "한국은 젤 7팩+7팩, 베트남은 실데나필 정제. 팜시티에 카마그라 없음, Long Châu는 처방약 가격 미공개", PairSide(query="카마그라"), PairSide(query="Erecfil-100")),
     Pair("priligy", "ed", "브랜드약(한국 1+1 20정) 대 제네릭(다포세틴), 성분 기준 비교. Long Châu는 처방약 가격 미공개", PairSide(query="프릴리지 20정"), PairSide(query="Priligy 30mg")),
     Pair("bepanthen-cream", "skin", "한국은 약국 최저가, 베트남은 Bepanthen Balm 30g", PairSide(query="비판텐 연고 30g"), PairSide(query="Bepanthen Balm")),
-    Pair("bepanthen-sensidaily", "skin", "발키리에 없는 보습제(한국은 온라인 몰 판매). 베트남은 팜시티 Bepanthen Sensidaily 200ml", PairSide(query="비판텐 센시데일리"), PairSide(url="https://www.pharmacity.vn/bepanthen-sensidaily-kem-duong-am-diu-nhe-danh-cho-da-kho-nhay-cam-va-de-bi-cham-200mlchai.html")),
+    Pair("bepanthen-sensidaily", "skin", "발키리에 없는 보습제. 한국은 온라인 몰(메딕10) 판매가, 베트남은 팜시티 웹가 — 팜시티 앱은 voucher가가 더 쌀 수 있다", PairSide(url="https://medic10.com/products/비판텐-센시데일리-모이스처라이저-bepanthen-sensidaily-200ml-1"), PairSide(url="https://www.pharmacity.vn/bepanthen-sensidaily-kem-duong-am-diu-nhe-danh-cho-da-kho-nhay-cam-va-de-bi-cham-200mlchai.html")),
     Pair("diphen-cream", "skin", "한국은 처방약이라 발키리에 없음. 베트남 Differin 30g도 처방약이라 가격 미공개", PairSide(query="디페린크림"), PairSide(query="Differin")),
     Pair("dermaforte", "skin", "두 소스 모두 미판매", PairSide(query="더마포르테"), PairSide(query="dermaforte")),
     Pair("dermatics-ultra", "skin", "더마틱스 울트라겔 15g 대 Dermatix Ultra 15g(베트남 품절이면 베트남 쪽이 비어 있음)", PairSide(query="더마틱스 울트라겔 15g"), PairSide(query="Dermatix Ultra 15g")),
