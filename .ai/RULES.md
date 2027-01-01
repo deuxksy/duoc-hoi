@@ -17,11 +17,11 @@
 | Test 1개 | `mise run test -- tests/test_decathlon_scrape.py::SearchTest::test_returns_data_on_200` |
 | 이름으로 선택 | `mise run test -- -k PriceRanges` |
 | 전체 수집 | `mise run start` |
-| 약국 수집 (발키리·하나약국·Long Châu) | `mise run pharmacy` |
+| 약국 수집 (발키리·하나약국·Long Châu·팜시티) | `mise run pharmacy` |
 | 웹 탭 스모크 (Node) | `mise run test-web` |
 | 로컬 DB 백업 | `mise run backup` |
 | D1 환율 이력 내려받기 | `mise run pull-fx` |
-| 로컬 상품·catalog D1 올리기 | `mise run push-catalog` |
+| 로컬 상품·catalog D1 올리기 | `mise run push-catalog` (`-- --dry-run`으로 미리 보기) |
 | 로컬 약국 상품·페어 D1 올리기 | `mise run push-pharmacy` (`-- --dry-run`으로 미리 보기) |
 | 웹(Pages) 배포 | `mise run deploy-web` |
 | 환율 Cron Worker 배포 | `mise run deploy-fx` |
@@ -29,7 +29,7 @@
 | 프로젝트 정보 | `mise run info` |
 | 버전 조회·변경 | `mise run version` / `mise run version -- --bump patch` |
 
-Lint·typecheck 도구는 미설정. 도입 시 이 표를 갱신한다.
+Lint·typecheck 도구는 미설정. 도입 시 이 표를 갱신한다. `node`(`test-web`)와 `wrangler`(배포)는 `mise.toml`의 `[tools]`에 없어 전역 설치를 쓴다.
 
 Test는 1초 미만에 끝난다. 전체 수집은 Google Chrome이 필요하고 약 10분 걸린다. 임의로 실행하지 않고 사용자가 요청할 때만 돌리며, 동작 확인은 unit test로 한다.
 
@@ -47,6 +47,7 @@ Test는 1초 미만에 끝난다. 전체 수집은 Google Chrome이 필요하고
 - 쇼핑몰 요청은 실제 Chrome 안에서만 보낸다. Proxy 순환, CAPTCHA 우회, header 꾸미기는 넣지 않는다. 환율 JSON API(`EXCHANGERATE_API_KEY` 설정 시 `v6.exchangerate-api.com`, 미설정 시 `open.er-api.com`)는 `scrape.py`에서 `urllib`로, `worker/index.js`에서 `fetch`로 부른다.
 - Test는 network와 browser 없이 통과해야 한다. `scrape.py`는 fetcher를 `html`, `post_json`, `diagnostics` method만 쓰는 duck typing으로 다루고, test는 `FakeAlgolia`(검색 조건을 memory 상품 목록에 적용)과 `ScriptedFetcher`(정해진 응답을 차례로 반환)로 갈아 끼운다. 지연과 재시도 대기는 `pause`, `report` 인자로 주입받아 test에서 건너뛴다.
 - 작업마다 설계(spec)와 구현 계획(plan)을 `docs/superpowers/specs/`, `docs/superpowers/plans/`에 `YYYY-MM-DD-<주제>` 이름으로 남긴다.
+- `docs/okf/` 문서(hub `README.md`는 제외)에는 upstream OKF v0.3 frontmatter를 둔다. `type`은 Diátaxis 사분면 이름(Tutorial·How-to·Reference·Explanation)이고 필수다. root `index.md`와 `log.md`는 만들지 않는다. 본문 뜻이 바뀌면 `generated`를 적고, `verified`는 사람이 code와 대조한 뒤에만 `human:<id>`로 적는다. code에 있는데 문서에 없는 내용이 있으면 `status: draft`로 둔다. 고친 뒤 upstream `okf-generate` skill의 `validate.py`를 `docs/okf`에 실행해 error 0건을 확인한다.
 
 ## Gotchas
 

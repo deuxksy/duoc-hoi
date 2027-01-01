@@ -51,6 +51,8 @@ class ParseAmountTest(unittest.TestCase):
         self.assertEqual(scrape.parse_amount("Hộp 10 Vỉ x 10 Viên"), (100.0, "정"))
         self.assertEqual(scrape.parse_amount("Hộp 30 Gói X 5ml"), (150.0, "ml"))
         self.assertEqual(scrape.parse_amount("Hộp 12 Chai X 20g"), (240.0, "g"))
+        # 곱셈 앞의 다른 숫자(강도)는 곱하지 않는다.
+        self.assertEqual(scrape.parse_amount("Thuốc Daygra 50mg điều trị (1 vỉ x 4 viên)"), (4.0, "정"))
 
     def test_sums_plus_joined_counts(self):
         self.assertEqual(scrape.parse_amount("30정+30정"), (60.0, "정"))
@@ -71,6 +73,15 @@ class ParseAmountTest(unittest.TestCase):
 
 
 class BuildPairsTest(unittest.TestCase):
+    def test_url_override_resolves_to_the_fetched_product(self):
+        kr = product("hanamedi", "product-2", "비아그라 30정+비아그라 30정", 160000.0, amount=60.0, amount_unit="정")
+        vn = product("pharmacity", "daygra-50mg", "Thuốc Daygra 50mg (1 vỉ x 4 viên)", 112000.0, unit="4정", amount=4.0, amount_unit="정")
+        vn["url"] = DAYGRA50_URL
+        seed = pairs.Pair("viagra", "ed", None, pairs.PairSide(query="비아그라 60정"), pairs.PairSide(url=DAYGRA50_URL))
+
+        rows = scrape.build_pairs([kr, vn], pairs=[seed], report=lambda note: None)
+
+        self.assertEqual((rows[0]["matched"], rows[0]["kr_product"], rows[0]["vn_product"]), (1, kr, vn))
     def test_marks_unmatched_pairs(self):
         kr = product("barkiri", "p97", "비판텐 연고 30g", 9500.0)
         seed = pairs.Pair("only-kr", "skin", None, pairs.PairSide(query="비판텐 연고 30g"), pairs.PairSide(query="bepanthen"))
@@ -461,6 +472,10 @@ class UrlOverrideTest(unittest.TestCase):
         self.assertEqual([(row["external_id"], row["name"], row["price"]) for row in rows], [("p4242", "타이거밤 화이트 30g", 12000.0)])
         self.assertTrue(any("4242" in note for note in notes), notes)
 
+    def test_longchau_override_must_be_a_product_page(self):
+        with self.assertRaisesRegex(RuntimeError, "상품 페이지가 아님"):
+            scrape.parse_longchau_product('<script id="__NEXT_DATA__" type="application/json">{"props": {"pageProps": {"home": {}}}}</script>', "https://nhathuoclongchau.com.vn/x.html", "2026-12-31T10:00:00+09:00")
+
     def test_longchau_fetches_override_url_directly(self):
         pages = {
             "https://nhathuoclongchau.com.vn/tim-kiem?s=zzz": longchau_search_html([], keyword="zzz"),
@@ -492,6 +507,59 @@ class BarkiriRobustnessTest(unittest.TestCase):
 
         with self.assertRaises(PageError):
             scrape.collect_barkiri(ScriptedFetcher(pages), ["비판텐"], "2026-12-31T10:00:00+09:00", pause=lambda s: None)
+
+
+DAYGRA50_URL = "https://www.pharmacity.vn/daygra-50mg-1-vi-x-4-vienhop.html"
+
+
+def pharmacity_product_html(*, title="Thuốc Daygra 50mg điều trị rối loạn cương dương ở nam giới (1 vỉ x 4 viên)", price=112000, url=DAYGRA50_URL):
+    variant = "" if price is None else f'\\"variants\\":{{\\"Hop\\":{{\\"unit\\":\\"Hop\\",\\"price\\":{price},\\"limit_quantity\\":50,\\"price_format\\":\\"112.000 ₫\\"}}}}'
+    return (
+        f"<html><head><title>{title}</title>"
+        f'<meta property="og:title" content="{title}"><meta property="og:image" content="https://prod-cdn.pharmacity.io/x.png">'
+        f'<link rel="canonical" href="{url}"></head><body><h1>Thuốc Daygra 50 Abbott điều trị rối loạn cương dương (4 viên)</h1>'
+        f'<script>self.__next_f.push([1,"{variant}"])</script></body></html>'
+    )
+
+
+class PharmacityParseTest(unittest.TestCase):
+    def test_parses_product_page(self):
+        row = scrape.parse_pharmacity_product(pharmacity_product_html(), DAYGRA50_URL, "2026-12-31T10:00:00+09:00")
+
+        self.assertEqual((row["source"], row["external_id"]), ("pharmacity", "daygra-50mg-1-vi-x-4-vienhop.html"))
+        self.assertEqual((row["name"], row["brand"]), ("Thuốc Daygra 50mg điều trị rối loạn cương dương ở nam giới (1 vỉ x 4 viên)", "Daygra"))
+        self.assertEqual((row["price"], row["price_high"]), (112000.0, None))
+        self.assertEqual((row["unit"], row["amount"], row["amount_unit"]), ("4정", 4.0, "정"))
+        self.assertEqual((row["url"], row["image_url"], row["category"]), (DAYGRA50_URL, "https://prod-cdn.pharmacity.io/x.png", "pharmacity"))
+        self.assertEqual(row["scraped_at"], "2026-12-31T10:00:00+09:00")
+
+    def test_keeps_product_without_price(self):
+        # 팜시티도 일부 처방약은 "Liên hệ"로 가격을 숨긴다. 상품은 있으니 가격만 비운다.
+        row = scrape.parse_pharmacity_product(pharmacity_product_html(price=None), DAYGRA50_URL, "2026-12-31T10:00:00+09:00")
+
+        self.assertIsNone(row["price"])
+
+
+class PharmacityCollectTest(unittest.TestCase):
+    def test_fetches_each_url_once_and_reports_missing_price(self):
+        stella = "https://www.pharmacity.vn/thuoc-dieu-tri-roi-loan-cuong-duong-tadalafil-10mg.html"
+        pages = {
+            DAYGRA50_URL: pharmacity_product_html(),
+            stella: pharmacity_product_html(title="Thuốc Tadalafil 10mg điều trị rối loạn cương dương (1 vỉ x 2 viên)", price=None, url=stella),
+        }
+        fetcher = ScriptedFetcher(pages)
+        pauses, notes = [], []
+
+        rows = scrape.collect_pharmacity(fetcher, [DAYGRA50_URL, stella, DAYGRA50_URL], "2026-12-31T10:00:00+09:00", pause=pauses.append, report=notes.append)
+
+        self.assertEqual([row["external_id"] for row in rows], ["daygra-50mg-1-vi-x-4-vienhop.html", "thuoc-dieu-tri-roi-loan-cuong-duong-tadalafil-10mg.html"])
+        self.assertEqual((rows[1]["price"], rows[1]["unit"]), (None, "2정"))
+        self.assertEqual((len(fetcher.requests), len(pauses)), (2, 2))
+        self.assertTrue(any("가격 없음" in note and "tadalafil-10mg" in note for note in notes), notes)
+
+    def test_stops_when_nothing_fetched(self):
+        with self.assertRaisesRegex(RuntimeError, "팜시티"):
+            scrape.collect_pharmacity(ScriptedFetcher({DAYGRA50_URL: "<html></html>"}), [DAYGRA50_URL], "2026-12-31T10:00:00+09:00", pause=lambda s: None)
 
     def test_stops_on_empty_discovery(self):
         pages = {"https://barkiri.com/search?term=%ED%83%80%EC%9D%B4%EA%B1%B0%EB%B0%A4": barkiri_search_html([])}

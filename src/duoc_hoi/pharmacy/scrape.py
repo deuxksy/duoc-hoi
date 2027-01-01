@@ -162,7 +162,10 @@ def parse_longchau_search(html: str, captured_at: str) -> list[dict]:
 
 def parse_longchau_product(html: str, url: str, captured_at: str) -> dict:
     """상품 페이지(/thuoc/slug.html)의 pageProps.product를 검색 결과와 같은 행 모양으로 바꾼다. URL 오버라이드용."""
-    product = next_data(html)["props"]["pageProps"]["product"]
+    page = next_data(html)["props"]["pageProps"]
+    if "product" not in page:
+        raise RuntimeError(f"Long Châu 상품 페이지가 아님(품절·경로 변경): {url}")
+    product = page["product"]
     price = next((entry for entry in product.get("prices") or [] if entry.get("isDefault")), None) or (product.get("prices") or [{}])[0]
     return longchau_row(
         {
@@ -201,6 +204,55 @@ def collect_longchau(fetcher, queries: list[str], captured_at: str, pause=time.s
         pause(random.uniform(*PAUSE_RANGE))
     if not rows:
         raise RuntimeError("Long Châu 상품을 하나도 찾지 못함")
+    return rows
+
+
+# ---- 팜시티 ----
+
+# 처방약(ED 제네릭)도 가격을 공개하는 체인. 검색은 클라이언트 전용이라 페어의 URL로 상품 페이지를 직접 연다.
+PHARMACY_BASE = "https://www.pharmacity.vn"
+PHARMACY_META = re.compile(r'<meta property="og:(title|image)" content="([^"]+)"')
+PHARMACY_CANONICAL = re.compile(r'<link rel="canonical" href="([^"]+)"')
+PHARMACY_PRICE = re.compile(r'"price":(\d+),"limit_quantity"')
+PHARMACY_NON_BRAND = {"thuốc", "viên", "nén", "bao", "phim", "kem", "gel", "hard"}
+
+
+def parse_pharmacity_product(html: str, url: str, captured_at: str) -> dict:
+    """상품 페이지의 og:title·og:image와 페이지 스크립트에 이스케이프돼 박힌 variants JSON의 price를 읽는다. 가격은 없을 수 있다(None)."""
+    meta = dict(PHARMACY_META.findall(html))
+    title = meta.get("title")
+    if not title:
+        raise RuntimeError(f"팜시티 상품 페이지를 찾을 수 없음: {url}")
+    price = PHARMACY_PRICE.search(html.replace('\\"', '"'))
+    amount, amount_unit = parse_amount(title)
+    words = title.split()
+    return {
+        "source": "pharmacity",
+        "external_id": (PHARMACY_CANONICAL.search(html).group(1) if PHARMACY_CANONICAL.search(html) else url).rsplit("/", 1)[-1],
+        "name": title,
+        "brand": next((word for word in words if word.lower() not in PHARMACY_NON_BRAND), words[0]),
+        "price": float(price.group(1)) if price else None,
+        "price_high": None,
+        "unit": f"{amount:g}{amount_unit}" if amount is not None else None,
+        "amount": amount,
+        "amount_unit": amount_unit,
+        "category": "pharmacity",
+        "url": url,
+        "image_url": meta.get("image"),
+        "scraped_at": captured_at,
+    }
+
+
+def collect_pharmacity(fetcher, urls: list[str], captured_at: str, pause=time.sleep, report=lambda note: None) -> list[dict]:
+    rows = []
+    for url in dict.fromkeys(urls):
+        row = parse_pharmacity_product(get_html(fetcher, url), url, captured_at)
+        if row["price"] is None:
+            report(f"팜시티 가격 없음: {row['external_id']}")
+        rows.append(row)
+        pause(random.uniform(*PAUSE_RANGE))
+    if not rows:
+        raise RuntimeError("팜시티 상품을 찾을 수 없음")
     return rows
 
 
@@ -399,8 +451,10 @@ def main() -> None:
         def report(note: str) -> None:
             print(f"{note}\n{fetcher.diagnostics()}", file=sys.stderr, flush=True)
 
+        vn_urls = [pair.vn.url for pair in PAIRS if pair.vn.url]
         steps = (
-            ("longchau", lambda: collect_longchau(fetcher, [pair.vn.query for pair in PAIRS if pair.vn.query], captured_at, report=report, urls=[pair.vn.url for pair in PAIRS if pair.vn.url])),
+            ("longchau", lambda: collect_longchau(fetcher, [pair.vn.query for pair in PAIRS if pair.vn.query], captured_at, report=report, urls=[url for url in vn_urls if "nhathuoclongchau.com.vn" in url])),
+            ("pharmacity", lambda: collect_pharmacity(fetcher, [url for url in vn_urls if "pharmacity.vn" in url], captured_at, report=report)),
             ("barkiri", lambda: collect_barkiri(fetcher, [pair.kr.query for pair in PAIRS if pair.kr.query], captured_at, report=report, urls=[pair.kr.url for pair in PAIRS if pair.kr.url])),
             ("hanamedi", lambda: collect_hanamedi(fetcher, captured_at, report=report)),
         )
