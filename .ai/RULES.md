@@ -16,7 +16,7 @@
 | Test 전체 | `mise run test` |
 | Test 1개 | `mise run test -- tests/test_decathlon_scrape.py::SearchTest::test_returns_data_on_200` |
 | 이름으로 선택 | `mise run test -- -k PriceRanges` |
-| 전체 수집 (데카트론 + 약국, 차례로) | `mise run start` |
+| 전체 수집 + D1 반영 (데카트론·약국 수집 후 push-catalog·push-pharmacy) | `mise run start` |
 | 데카트론만 수집 | `mise run decathlon` |
 | 약국 수집 (발키리·하나약국·메딕10·Long Châu·팜시티) | `mise run pharmacy` |
 | 웹 탭 스모크 (Node) | `mise run test-web` |

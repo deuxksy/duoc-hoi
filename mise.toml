@@ -38,10 +38,12 @@ run = 'uv sync --locked --python "$(mise which python)"'
 
 [tasks.200-start]
 alias = "start"
-description = "Chrome이 준비되면 실행 · 데카트론과 약국 소스를 차례로 모두 수집해 SQLite에 저장"
+description = "Chrome이 준비되면 실행 · 데카트론과 약국을 차례로 수집해 D1에 모두 반영 (앞 단계가 실패하면 멈춤)"
 run = [
   "mise run decathlon",
   "mise run pharmacy",
+  "mise run push-catalog",
+  "mise run push-pharmacy",
 ]
 
 [tasks.201-decathlon]
