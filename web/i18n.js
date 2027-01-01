@@ -17,7 +17,7 @@ const messages = {
     product: "상품", koreaPrice: "한국 판매가", vietnamPrice: "베트남 판매가", savings: "절감액",
     approximate: "약", pagination: "페이지 이동", previous: "이전", next: "다음", page: (n) => `${n} 페이지`,
     pharmacy: "약국", pharmacyTitle: "약국 가격 비교", unitPrice: "단량 가격", krOnly: "한국에만 판매", vnOnly: "베트남에만 판매",
-    grade: "사기 좋은 등급", priceHidden: "가격 미공개", categoryEd: "ED약", categorySkin: "피부·상처",
+    grade: "사기 좋은 등급", priceHidden: "가격 미공개", categoryEd: "ED약", categorySkin: "피부·상처", byUnit: "단량 기준",
   },
   vi: {
     locale: "vi-VN", siteName: "Săn Deal",
@@ -32,7 +32,7 @@ const messages = {
     product: "Sản phẩm", koreaPrice: "Giá tại Hàn Quốc", vietnamPrice: "Giá tại Việt Nam", savings: "Tiết kiệm",
     approximate: "Khoảng", pagination: "Điều hướng trang", previous: "Trước", next: "Sau", page: (n) => `Trang ${n}`,
     pharmacy: "Nhà thuốc", pharmacyTitle: "So sánh giá nhà thuốc", unitPrice: "Giá trên đơn vị", krOnly: "Chỉ bán tại Hàn Quốc", vnOnly: "Chỉ bán tại Việt Nam",
-    grade: "Cấp độ đáng mua", priceHidden: "Chưa công bố giá", categoryEd: "Thuốc ED", categorySkin: "Da liễu",
+    grade: "Cấp độ đáng mua", priceHidden: "Chưa công bố giá", categoryEd: "Thuốc ED", categorySkin: "Da liễu", byUnit: "Theo đơn vị",
   },
   en: {
     locale: "en", siteName: "Good Find",
@@ -46,7 +46,7 @@ const messages = {
     product: "Product", koreaPrice: "Price in Korea", vietnamPrice: "Price in Vietnam", savings: "Savings",
     approximate: "About", pagination: "Pagination", previous: "Previous", next: "Next", page: (n) => `Page ${n}`,
     pharmacy: "Pharmacy", pharmacyTitle: "Pharmacy price comparison", unitPrice: "Unit price", krOnly: "Korea only", vnOnly: "Vietnam only",
-    grade: "Value grade", priceHidden: "Price not listed", categoryEd: "ED drugs", categorySkin: "Skin care",
+    grade: "Value grade", priceHidden: "Price not listed", categoryEd: "ED drugs", categorySkin: "Skin care", byUnit: "per unit",
   },
 };
 

@@ -69,21 +69,32 @@ WITH converted AS (
     FROM pharmacy_pair p
     LEFT JOIN pharmacy_product kr ON kr.id = p.kr_product_id
     LEFT JOIN pharmacy_product vn ON vn.id = p.vn_product_id
+),
+unit_priced AS (
+    SELECT *,
+        CASE WHEN kr_amount > 0 AND vn_amount > 0 AND kr_amount_unit = vn_amount_unit THEN kr_price / kr_amount END AS kr_unit_price,
+        CASE WHEN kr_amount > 0 AND vn_amount > 0 AND kr_amount_unit = vn_amount_unit THEN vn_price_krw / vn_amount END AS vn_unit_price_krw
+    FROM converted
+),
+-- 양쪽 단량 가격이 있으면 등급·싼 비율을 단량으로 잰다(포장 수가 다른 ED약은 총가격 비교가 무의미하다). 없으면 총가격.
+based AS (
+    SELECT *,
+        CASE WHEN kr_unit_price IS NOT NULL THEN 'unit' ELSE 'total' END AS basis,
+        COALESCE(kr_unit_price, kr_price) AS kr_basis,
+        COALESCE(vn_unit_price_krw, vn_price_krw) AS vn_basis
+    FROM unit_priced
 )
 SELECT
     pair_id, category, note, in_kr, in_vn,
     kr_name, kr_price, kr_url, kr_amount, kr_amount_unit,
     vn_name, vn_price, vn_url, vn_amount, vn_amount_unit, vn_price_krw,
-    CASE WHEN in_kr AND in_vn AND kr_price > 0 THEN ROUND((kr_price - vn_price_krw) / kr_price * 100, 1) END AS cheaper_pct,
+    CASE WHEN in_kr AND in_vn AND kr_basis > 0 THEN ROUND((kr_basis - vn_basis) / kr_basis * 100, 1) END AS cheaper_pct,
     -- 데카트론 worth_buying과 같은 규칙: 10% 이상 싼 것만, 등급은 10%마다 1, 5가 최대, 한국가가 10배를 넘면 데이터 오류로 뺀다.
-    CASE WHEN in_kr AND in_vn AND kr_price > 0 AND vn_price_krw * 10 >= kr_price
-              AND (kr_price - vn_price_krw) / kr_price * 100 >= 10
-         THEN MIN(CAST((kr_price - vn_price_krw) / kr_price * 10 AS INTEGER), 5) END AS grade,
-    CASE WHEN in_kr AND in_vn AND kr_amount > 0 AND vn_amount > 0 AND kr_amount_unit = vn_amount_unit
-         THEN kr_price / kr_amount END AS kr_unit_price,
-    CASE WHEN in_kr AND in_vn AND kr_amount > 0 AND vn_amount > 0 AND kr_amount_unit = vn_amount_unit
-         THEN vn_price_krw / vn_amount END AS vn_unit_price_krw
-FROM converted;
+    CASE WHEN in_kr AND in_vn AND kr_basis > 0 AND vn_basis * 10 >= kr_basis
+              AND (kr_basis - vn_basis) / kr_basis * 100 >= 10
+         THEN MIN(CAST((kr_basis - vn_basis) / kr_basis * 10 AS INTEGER), 5) END AS grade,
+    kr_unit_price, vn_unit_price_krw, basis
+FROM based;
 """
 
 SCHEMA = "\n".join((decathlon.FX_RATE_DDL, PHARMACY_PRODUCT_DDL, PHARMACY_PAIR_DDL, "DROP VIEW IF EXISTS pharmacy_compare;", PHARMACY_VIEW_DDL))
@@ -271,7 +282,9 @@ class PriceMissing(RuntimeError):
     """상품 페이지는 열렸지만 가격이 없다(판매 중단 등). HTTP 오류·차단은 PageError라 이것과 구분된다."""
 
 
-def parse_barkiri_product(html: str, url: str, captured_at: str) -> dict:
+def parse_jsonld_product(html: str, url: str, captured_at: str, source: str) -> dict:
+    """JSON-LD Product가 실린 상품 페이지. 발키리와 한국 온라인 몰이 같이 쓴다 — 가격이 든 첫 Product 블록을 읽는다(Shopify 몰은
+    가격 없는 Product 블록을 하나 더 싣는다). brand·category는 사이트가 적은 값 그대로다(몰은 store명을 brand로 적기도 한다)."""
     for raw in re.findall(r'<script type="application/ld\+json"[^>]*>(.*?)</script>', html, re.S):
         data = json.loads(raw)
         types = data.get("@type") if isinstance(data, dict) else None
@@ -282,11 +295,11 @@ def parse_barkiri_product(html: str, url: str, captured_at: str) -> dict:
         # 약국이 여러 곳이면 AggregateOffer(lowPrice·highPrice), 한 곳이면 Offer(price) 하나만 온다.
         low = offers.get("lowPrice", offers.get("price"))
         if low is None:
-            break
+            continue
         name = data["name"]
         amount, amount_unit = parse_amount(name)
         return {
-            "source": "barkiri",
+            "source": source,
             "external_id": url.rsplit("/", 1)[-1],
             "name": name,
             "brand": (data.get("brand") or {}).get("name"),
@@ -300,7 +313,15 @@ def parse_barkiri_product(html: str, url: str, captured_at: str) -> dict:
             "image_url": data.get("image"),
             "scraped_at": captured_at,
         }
-    raise PriceMissing(f"발키리 상품 가격을 찾을 수 없음: {url}")
+    raise PriceMissing(f"{source} 상품 가격을 찾을 수 없음: {url}")
+
+
+def parse_barkiri_product(html: str, url: str, captured_at: str) -> dict:
+    return parse_jsonld_product(html, url, captured_at, "barkiri")
+
+
+def parse_medic10_product(html: str, url: str, captured_at: str) -> dict:
+    return parse_jsonld_product(html, url, captured_at, "medic10")
 
 
 def collect_barkiri(fetcher, queries: list[str], captured_at: str, pause=time.sleep, report=lambda note: None, limit: int = 5, urls=()) -> list[dict]:
@@ -332,6 +353,23 @@ def collect_barkiri(fetcher, queries: list[str], captured_at: str, pause=time.sl
         pause(random.uniform(*PAUSE_RANGE))
     if not rows:
         raise RuntimeError("발키리 상품 목록을 찾을 수 없음")
+    return rows
+
+
+# ---- 메딕10 ----
+
+# 발키리에 없는 병행수입품(비판텐 센시데일리)을 파는 한국 온라인 몰. 쿠팡은 실제 Chrome으로도 403을 돌려주어 JSON-LD를 내는 독립 몰을 쓴다.
+# 검색은 쓰지 않고 페어의 URL로 상품 페이지를 직접 연다.
+
+
+def collect_medic10(fetcher, urls: list[str], captured_at: str, pause=time.sleep, report=lambda note: None) -> list[dict]:
+    rows = []
+    for url in dict.fromkeys(urls):
+        rows.append(parse_medic10_product(get_html(fetcher, url), url, captured_at))
+        report(f"메딕10 상품 페이지: {url}")
+        pause(random.uniform(*PAUSE_RANGE))
+    if not rows:
+        raise RuntimeError("메딕10 상품을 찾을 수 없음")
     return rows
 
 
@@ -452,10 +490,12 @@ def main() -> None:
             print(f"{note}\n{fetcher.diagnostics()}", file=sys.stderr, flush=True)
 
         vn_urls = [pair.vn.url for pair in PAIRS if pair.vn.url]
+        kr_urls = [pair.kr.url for pair in PAIRS if pair.kr.url]
         steps = (
             ("longchau", lambda: collect_longchau(fetcher, [pair.vn.query for pair in PAIRS if pair.vn.query], captured_at, report=report, urls=[url for url in vn_urls if "nhathuoclongchau.com.vn" in url])),
             ("pharmacity", lambda: collect_pharmacity(fetcher, [url for url in vn_urls if "pharmacity.vn" in url], captured_at, report=report)),
-            ("barkiri", lambda: collect_barkiri(fetcher, [pair.kr.query for pair in PAIRS if pair.kr.query], captured_at, report=report, urls=[pair.kr.url for pair in PAIRS if pair.kr.url])),
+            ("barkiri", lambda: collect_barkiri(fetcher, [pair.kr.query for pair in PAIRS if pair.kr.query], captured_at, report=report, urls=[url for url in kr_urls if "barkiri.com" in url])),
+            ("medic10", lambda: collect_medic10(fetcher, [url for url in kr_urls if "medic10.com" in url], captured_at, report=report)),
             ("hanamedi", lambda: collect_hanamedi(fetcher, captured_at, report=report)),
         )
         for label, collect in steps:

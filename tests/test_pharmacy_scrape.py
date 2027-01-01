@@ -82,6 +82,18 @@ class BuildPairsTest(unittest.TestCase):
         rows = scrape.build_pairs([kr, vn], pairs=[seed], report=lambda note: None)
 
         self.assertEqual((rows[0]["matched"], rows[0]["kr_product"], rows[0]["vn_product"]), (1, kr, vn))
+
+    def test_kr_url_override_resolves_online_mall_product(self):
+        # 발키리에 없는 병행수입품은 한국 온라인 몰 상품을 URL로 가리킨다.
+        kr = product("medic10", "sensidaily", "비판텐 센시데일리 모이스처라이저 Bepanthen SensiDaily 200ml", 35900.0, unit="200ml", amount=200.0, amount_unit="ml")
+        kr["url"] = MEDIC10_URL
+        vn = product("pharmacity", "bepanthen-sensidaily", "Kem Bepanthen Sensidaily dưỡng ẩm, bảo vệ da nhạy cảm (200ml)", 599000.0, unit="200ml", amount=200.0, amount_unit="ml")
+        seed = pairs.Pair("bepanthen-sensidaily", "skin", None, pairs.PairSide(url=MEDIC10_URL), pairs.PairSide(url=vn["url"]))
+
+        rows = scrape.build_pairs([kr, vn], pairs=[seed], report=lambda note: None)
+
+        self.assertEqual((rows[0]["matched"], rows[0]["kr_product"], rows[0]["vn_product"]), (1, kr, vn))
+
     def test_marks_unmatched_pairs(self):
         kr = product("barkiri", "p97", "비판텐 연고 30g", 9500.0)
         seed = pairs.Pair("only-kr", "skin", None, pairs.PairSide(query="비판텐 연고 30g"), pairs.PairSide(query="bepanthen"))
@@ -151,10 +163,26 @@ class StoreTest(unittest.TestCase):
         scrape.store(self.db_path, products, pair_rows, RATES)
         view = {row["pair_id"]: row for row in self.query("SELECT * FROM pharmacy_compare")}
 
-        self.assertEqual((view["cheap"]["vn_price_krw"], view["cheap"]["cheaper_pct"], view["cheap"]["grade"]), (1200.0, 88.0, 5))
+        self.assertEqual((view["cheap"]["vn_price_krw"], view["cheap"]["cheaper_pct"], view["cheap"]["grade"], view["cheap"]["basis"]), (1200.0, 88.0, 5, "total"))
         self.assertEqual((view["marginal"]["vn_price_krw"], view["marginal"]["cheaper_pct"], view["marginal"]["grade"]), (9600.0, 4.0, None))
         self.assertEqual((view["outlier"]["vn_price_krw"], view["outlier"]["grade"]), (900.0, None))
         self.assertEqual((view["vn-only"]["in_kr"], view["vn-only"]["in_vn"], view["vn-only"]["grade"], view["vn-only"]["kr_name"]), (0, 1, None, None))
+
+    def test_grades_on_unit_price_when_both_sides_parse(self):
+        # 한국 1+1 60정(2,667원/정) 대 베트남 2정(1,000원/정): 총가격으로는 98.8%라 10배 규칙에 걸리지만 단량으로는 62.5%라 등급 5.
+        kr = product("hanamedi", "product-5", "시알리스 30정+시알리스 30정", 160000.0, unit="60정", amount=60.0, amount_unit="정")
+        vn = product("pharmacity", "stella10", "Thuốc Tadalafil 10mg (1 vỉ x 2 viên)", 20000.0, unit="2정", amount=2.0, amount_unit="정")
+        # 볼타렌: 총가격은 26.5% 싸지만 g당(96원 vs 176원)은 베트남이 더 비싸다.
+        kr_g = product("barkiri", "p544", "볼타렌 에멀겔 50g", 4800.0, unit="50g", amount=50.0, amount_unit="g")
+        vn_g = product("longchau", "voltaren", "Gel Voltaren Emulgel (20g)", 35280.0, unit="20g", amount=20.0, amount_unit="g")
+        pair_rows = [pair_row("stella", kr, vn), pair_row("voltaren", kr_g, vn_g)]
+
+        scrape.store(self.db_path, [kr, vn, kr_g, vn_g], pair_rows, RATES)
+        view = {row["pair_id"]: row for row in self.query("SELECT * FROM pharmacy_compare")}
+
+        self.assertEqual((view["stella"]["basis"], view["stella"]["kr_unit_price"], view["stella"]["vn_unit_price_krw"]), ("unit", 160000.0 / 60, 1000.0))
+        self.assertEqual((view["stella"]["cheaper_pct"], view["stella"]["grade"]), (62.5, 5))
+        self.assertEqual((view["voltaren"]["basis"], view["voltaren"]["cheaper_pct"], view["voltaren"]["grade"]), ("unit", -83.8, None))
 
     def test_unit_price_requires_matching_units(self):
         kr_g = product("barkiri", "k1", "A연고 30g", 30000.0, unit="30g", amount=30.0, amount_unit="g")
@@ -167,7 +195,7 @@ class StoreTest(unittest.TestCase):
         view = {row["pair_id"]: row for row in self.query("SELECT * FROM pharmacy_compare")}
 
         self.assertEqual((view["gram"]["kr_unit_price"], view["gram"]["vn_unit_price_krw"]), (1000.0, 800.0 / 30))
-        self.assertEqual((view["mixed"]["kr_unit_price"], view["mixed"]["vn_unit_price_krw"]), (None, None))
+        self.assertEqual((view["mixed"]["kr_unit_price"], view["mixed"]["vn_unit_price_krw"], view["mixed"]["basis"]), (None, None, "total"))
 
 
 class ScriptedFetcher:
@@ -567,3 +595,49 @@ class PharmacityCollectTest(unittest.TestCase):
 
         with self.assertRaisesRegex(RuntimeError, "발키리 상품 목록"):
             scrape.collect_barkiri(fetcher, ["타이거밤"], "2026-12-31T10:00:00+09:00", pause=lambda seconds: None)
+
+
+MEDIC10_URL = "https://medic10.com/products/%eb%b9%84%ed%8c%90%ed%85%90-200ml-1"
+
+
+def medic10_product_html(*, price="35900"):
+    # 한국 온라인 몰(Shopify)은 Product 블록을 두 개 싣는다. 가격은 첫 블록의 Offer에만 있다.
+    offer = "" if price is None else f'"offers":{{"@type":"Offer","price":"{price}","priceCurrency":"KRW"}},'
+    product = (
+        '{"@context":"http://schema.org","@type":"Product","name":"비판텐 센시데일리 모이스처라이저 Bepanthen SensiDaily 200ml","category":"로션/보습제",'
+        '"brand":{"@type":"Brand","name":"Medic10"},"image":"https://medic10.com/cdn/shop/files/8093.webp",'
+    )
+    return (
+        f'<html><head><script type="application/ld+json">{product}{offer}"sku":"8093"}}</script>'
+        f'<script type="application/ld+json">{product}"offers":null}}</script></head><body></body></html>'
+    )
+
+
+class Medic10ParseTest(unittest.TestCase):
+    def test_parses_offer_price_from_the_first_product_block(self):
+        row = scrape.parse_medic10_product(medic10_product_html(), MEDIC10_URL, "2027-01-01T10:00:00+09:00")
+
+        self.assertEqual((row["source"], row["external_id"]), ("medic10", "%eb%b9%84%ed%8c%90%ed%85%90-200ml-1"))
+        self.assertEqual((row["name"], row["brand"], row["category"]), ("비판텐 센시데일리 모이스처라이저 Bepanthen SensiDaily 200ml", "Medic10", "로션/보습제"))
+        self.assertEqual((row["price"], row["price_high"]), (35900.0, None))
+        self.assertEqual((row["unit"], row["amount"], row["amount_unit"]), ("200ml", 200.0, "ml"))
+        self.assertEqual((row["url"], row["image_url"], row["scraped_at"]), (MEDIC10_URL, "https://medic10.com/cdn/shop/files/8093.webp", "2027-01-01T10:00:00+09:00"))
+
+    def test_raises_when_no_block_has_an_offer(self):
+        with self.assertRaisesRegex(RuntimeError, "가격"):
+            scrape.parse_medic10_product(medic10_product_html(price=None), MEDIC10_URL, "2027-01-01T10:00:00+09:00")
+
+
+class Medic10CollectTest(unittest.TestCase):
+    def test_fetches_each_url_once(self):
+        fetcher = ScriptedFetcher({MEDIC10_URL: medic10_product_html()})
+        pauses = []
+
+        rows = scrape.collect_medic10(fetcher, [MEDIC10_URL, MEDIC10_URL], "2027-01-01T10:00:00+09:00", pause=pauses.append, report=lambda note: None)
+
+        self.assertEqual([row["price"] for row in rows], [35900.0])
+        self.assertEqual((len(fetcher.requests), len(pauses)), (1, 1))
+
+    def test_stops_when_nothing_fetched(self):
+        with self.assertRaisesRegex(RuntimeError, "메딕10"):
+            scrape.collect_medic10(ScriptedFetcher({}), [], "2027-01-01T10:00:00+09:00", pause=lambda seconds: None)

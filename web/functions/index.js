@@ -2,7 +2,7 @@ import { languages, locales } from "../i18n.js";
 
 const pageSize = 25;
 const cacheTtlSeconds = 604_800;
-const renderVersion = 27;
+const renderVersion = 28;
 const runningBrands = ["KIPRUN", "KALENJI", "EVADICT"];
 const defaultBrand = runningBrands[0];
 const vietnamPriceSort = { label: "byPrice", order: "vn_price IS NULL, vn_price, model_id" };
@@ -168,7 +168,7 @@ function pharmacyRow(row, copy) {
           <td class="product"><div class="product-details"><div>${productName(row)}<small>${escape(categoryLabel(row.category, copy))}</small>${row.note ? `<small class="pair-note" title="${escape(row.note)}">${escape(row.note)}</small>` : ""}</div></div></td>
           <td data-label="🇰🇷">${price(copy.number, row.kr_price, "₩", row.kr_url)}${unitPrice(copy, row.kr_unit_price, row.kr_amount, row.kr_amount_unit)}</td>
           <td data-label="🇻🇳">${vietnam}${unitPrice(copy, row.vn_unit_price_krw, row.vn_amount, row.vn_amount_unit)}</td>
-          <td data-label="💵"><strong class="discount">${priceDifference(row.cheaper_pct, copy)}</strong>${badge}</td>
+          <td data-label="💵"><strong class="discount">${priceDifference(row.cheaper_pct, copy)}</strong>${row.basis === "unit" ? `<small class="basis">${copy.byUnit}</small>` : ""}${badge}</td>
         </tr>`;
 }
 
@@ -381,7 +381,7 @@ export async function onRequestGet({ request, env, waitUntil }) {
   const productsStmt = pharmacy
     ? env.DB.prepare(`
     SELECT pair_id, category, note, in_kr, in_vn, ${displayName} AS name, kr_name, kr_price, kr_url, kr_amount, kr_amount_unit,
-           vn_name, vn_price, vn_url, vn_amount, vn_amount_unit, vn_price_krw, cheaper_pct, grade, kr_unit_price, vn_unit_price_krw
+           vn_name, vn_price, vn_url, vn_amount, vn_amount_unit, vn_price_krw, cheaper_pct, grade, kr_unit_price, vn_unit_price_krw, basis
     FROM pharmacy_compare
     ${where}
     ORDER BY ${order} LIMIT ?${limitIdx} OFFSET ?${offsetIdx}
