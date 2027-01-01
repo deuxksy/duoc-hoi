@@ -45,6 +45,7 @@ Test는 1초 미만에 끝난다. 전체 수집은 Google Chrome이 필요하고
 
 - 금액은 각 사이트 현지 통화 그대로 저장하고 환산은 view와 웹 응답 계층(`web/functions/index.js`)에서만 한다. 환율은 매 실행마다 그 시점 값을 조회한다(고정 금지). 가져오지 못하면 수집을 시작하지 않는다.
 - 한국 가격이 베트남 환산 가격의 10배를 넘는 제품은 데이터 오류로 보고 `worth_buying`에서 뺀다.
+- 약국(`pharmacy_compare`)은 양쪽 단량 가격이 있으면 싼 비율·등급을 단량(정·g·ml당) 기준으로 잰다(`basis`가 `unit`). 포장 수가 다른 ED약은 총가격 비교가 무의미하기 때문이다.
 - 쇼핑몰 요청은 실제 Chrome 안에서만 보낸다. Proxy 순환, CAPTCHA 우회, header 꾸미기는 넣지 않는다. 환율 JSON API(`EXCHANGERATE_API_KEY` 설정 시 `v6.exchangerate-api.com`, 미설정 시 `open.er-api.com`)는 `scrape.py`에서 `urllib`로, `worker/index.js`에서 `fetch`로 부른다.
 - Test는 network와 browser 없이 통과해야 한다. `scrape.py`는 fetcher를 `html`, `post_json`, `diagnostics` method만 쓰는 duck typing으로 다루고, test는 `FakeAlgolia`(검색 조건을 memory 상품 목록에 적용)과 `ScriptedFetcher`(정해진 응답을 차례로 반환)로 갈아 끼운다. 지연과 재시도 대기는 `pause`, `report` 인자로 주입받아 test에서 건너뛴다.
 - 작업마다 설계(spec)와 구현 계획(plan)을 `docs/superpowers/specs/`, `docs/superpowers/plans/`에 `YYYY-MM-DD-<주제>` 이름으로 남긴다.

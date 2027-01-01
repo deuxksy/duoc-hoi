@@ -1,49 +1,63 @@
+---
+type: Explanation
+title: 시스템 아키텍처
+description: "로컬 수집 → D1 → 환율 Cron Worker → Pages + Cache API 전체 구조와 조회 흐름"
+tags: [architecture, cloudflare, d1, pages]
+status: draft
+---
+
 # 시스템 아키텍처
 
-로컬에서 수집한 데카트론 상품 데이터를 Cloudflare D1(`shopping-db`)에 올리고, 매일 KST 06:00 환율 Cron Worker(`duoc-hoi-fx`)와 Pages Function + Cache API(`caches.default`)로 서빙하는 구조입니다.
+- [전체 구조도](#전체-구조도)
+- [상품 수집 파이프라인](#상품-수집-파이프라인)
+- [웹 조회 · 캐시 자동 갱신 흐름](#웹-조회--캐시-자동-갱신-흐름)
+- [DB 테이블 관계](#db-테이블-관계-shopping-db)
+- [설계 포인트](#설계-포인트)
+
+로컬에서 수집한 데카트론·약국 상품 데이터를 Cloudflare D1(`shopping-db`)에 올리고, 매일 KST 06:00 환율 Cron Worker(`duoc-hoi-fx`)와 Pages Function + Cache API(`caches.default`)로 서빙하는 구조입니다.
 
 ## 전체 구조도
 
 ```mermaid
 graph TB
-    subgraph Local["로컬 (수동 수집)"]
-        ALG["데카트론 KR · VN (Chrome + Algolia)"]
-        SCRAPE["scrape.py (mise run start)"]
-        SQLITE["data/decathlon.sqlite (product · product_image · fx_rate · catalog)"]
+    subgraph Local[로컬 - 수동 수집]
+        ALG[데카트론 KR · VN - Chrome과 Algolia]
+        SCRAPE[scrape.py - mise run decathlon]
+        SQLITE[로컬 SQLite decathlon.sqlite - product · product_image · fx_rate · catalog]
         ALG --> SCRAPE --> SQLITE
     end
 
-    FXAPI["v6.exchangerate-api.com (USD 기준 166개 통화)"]
+    FXAPI[v6.exchangerate-api.com - USD 기준 166개 통화]
     FXAPI --> SCRAPE
 
-    subgraph CF["Cloudflare"]
-        CRON["Cron Worker (duoc-hoi-fx · 매일 KST 06:00)"]
-        D1[("D1: shopping-db (product · product_image · catalog · fx_rate)")]
-        CACHE[("Cache API (caches.default · 7일 TTL)")]
-        WEB["Pages Function (duoc-hoi.zzizily.com)"]
+    subgraph CF[Cloudflare]
+        CRON[Cron Worker duoc-hoi-fx - 매일 오전 6시 KST]
+        D1[D1 - shopping-db - product · product_image · catalog · fx_rate]
+        CACHE[Cache API caches.default - 7일 TTL]
+        WEB[Pages Function - duoc-hoi.zzizily.com]
 
-        FXAPI -->|"166개 통화 JSON"| CRON
-        CRON -->|"일 단위 INSERT (하루 1줄)"| D1
-        WEB <-->|"1) 환율·상품 시각 및 보조 테이블 확인 / 3) MISS 시 브랜드·상품·이미지·별점 조회"| D1
-        WEB <-->|"2) v=렌더링버전+상품시각+환율시각 키 (HIT 시 즉시 반환)"| CACHE
+        FXAPI -->|166개 통화 JSON| CRON
+        CRON -->|일 단위 INSERT - 하루 1줄| D1
+        WEB <-->|1단계 환율과 상품 시각 및 보조 테이블 확인 · 3단계 MISS 시 브랜드와 상품과 이미지와 별점 조회| D1
+        WEB <-->|2단계 v는 렌더링 버전과 상품 시각과 환율 시각 키 · HIT 시 즉시 반환| CACHE
     end
 
-    SQLITE -.->|"Push: 상품·이미지·별점·카탈로그·비교 view"| D1
-    D1 -.->|"Pull: fx_rate 이력 (mise run pull-fx)"| SQLITE
-    USER["사용자 브라우저"] <-->|"HTML (브라우저 1분 캐시)"| WEB
+    SQLITE -.->|Push - 상품과 이미지와 별점과 카탈로그와 비교 view| D1
+    D1 -.->|Pull - fx_rate 이력 - mise run pull-fx| SQLITE
+    USER[사용자 브라우저] <-->|HTML - 브라우저 1분 캐시| WEB
 ```
 
 ## 상품 수집 파이프라인
 
 ```mermaid
 graph LR
-    FX["최신 환율 조회"] --> SITE["Chrome에서 양국 검색 설정 읽기"]
-    SITE --> FETCH["브랜드와 가격 범위별 조회"]
-    FETCH --> CHECK["양국 수집 건수 검증"]
-    CHECK --> PRODUCT["나라별 상품 원본과 이미지 저장"]
-    PRODUCT --> CATALOG["모델별 웹 카탈로그 생성"]
-    PRODUCT -->|"push-catalog"| D1["Cloudflare D1"]
-    CATALOG -->|"push-catalog"| D1
+    FX[최신 환율 조회] --> SITE[Chrome에서 양국 검색 설정 읽기]
+    SITE --> FETCH[브랜드와 가격 범위별 조회]
+    FETCH --> CHECK[양국 수집 건수 검증]
+    CHECK --> PRODUCT[나라별 상품 원본과 이미지 저장]
+    PRODUCT --> CATALOG[모델별 웹 카탈로그 생성]
+    PRODUCT -->|push-catalog| D1[Cloudflare D1]
+    CATALOG -->|push-catalog| D1
 ```
 
 1. [scrape.py](../../../src/duoc_hoi/decathlon/scrape.py)의 `main()`이 환율을 먼저 조회합니다. 그런 다음 [BrowserFetcher](../../../src/duoc_hoi/decathlon/fetchers.py)로 한국·베트남 홈페이지를 열고 `__NEXT_DATA__`에서 각 나라의 Algolia 검색 설정을 읽습니다.
@@ -144,6 +158,7 @@ erDiagram
 - **테이블별 원본과 동기화 방향 분리**:
   - `product`, `product_image`, `catalog`, view: 로컬이 원본 → `mise run push-catalog`로 D1에 올립니다 (`fx_rate` 이력은 건드리지 않음).
   - `fx_rate`: D1이 원본 → `duoc-hoi-fx` Cron Worker가 매일 KST 06:00에 기록하고, `mise run pull-fx`로 로컬에 내려받아 병합합니다.
+  - `pharmacy_product`, `pharmacy_pair`, `pharmacy_compare` view: 로컬이 원본 → `mise run push-pharmacy`로 D1에 올립니다 (`fx_rate` 이력은 건드리지 않음). 데카트론과 같은 SQLite 파일에 살고, 사람이 짝지은 페어 단위로 발키리·하나약국·메딕10·Long Châu·팜시티를 수집합니다. `mise run start`는 두 수집과 두 push를 차례로 돌립니다.
 - **`catalog`에 환산 금액 대신 `vn_kr_ratio`만 저장**: 환율이 바뀌어도 `catalog` 8,500여 행을 다시 계산·저장할 필요가 없습니다. `fx_rate` 1줄만 갱신하면 되고, 웹은 화면에 표시할 25건만 최신 환율로 계산합니다.
 - **D1 사용량 최소화**:
   - 캐시 HIT는 저장된 HTML을 반환합니다. 탭, 검색어, 브랜드, 정렬, 페이지에 렌더링 버전과 상품·환율 시각을 더해 캐시 키를 구성합니다.

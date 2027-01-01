@@ -1,13 +1,17 @@
 ---
 type: Reference
 title: DB 스키마
-description: 상품·이미지·별점·환율·카탈로그 테이블과 비교 view 사양
-tags: [database, schema, sqlite, decathlon]
+description: 데카트론·약국 상품, 이미지, 별점, 환율, 카탈로그 테이블과 비교 view 사양
+tags: [database, schema, sqlite, decathlon, pharmacy]
 status: draft
+generated: { by: "claude-code/glm-5.4", at: "2027-01-01T04:09:21Z" }
 sources:
   - id: schema-ddl
     resource: https://github.com/deuxksy/duoc-hoi/blob/main/src/duoc_hoi/decathlon/scrape.py
     title: decathlon SCHEMA 상수 (src/duoc_hoi/decathlon/scrape.py)
+  - id: pharmacy-ddl
+    resource: https://github.com/deuxksy/duoc-hoi/blob/main/src/duoc_hoi/pharmacy/scrape.py
+    title: pharmacy SCHEMA 상수 (src/duoc_hoi/pharmacy/scrape.py)
 ---
 
 # DB 스키마
@@ -22,17 +26,20 @@ sources:
 - [worth_buying](#worth_buying)
 - [korea_absent](#korea_absent)
 - [catalog](#catalog)
+- [pharmacy_product](#pharmacy_product)
+- [pharmacy_pair](#pharmacy_pair)
+- [pharmacy_compare](#pharmacy_compare)
 - [계산 규칙](#계산-규칙)
 
 ## 위치와 갱신
 
 | 항목 | 값 |
 | :--- | :--- |
-| File | `data/decathlon.sqlite`. git에는 넣지 않는다 |
-| 정의 | `src/duoc_hoi/decathlon/scrape.py`의 `SCHEMA` |
-| 생성 | `store()`. 수집 실행이 두 나라 수집을 모두 마친 뒤에만 불린다 |
+| File | `data/decathlon.sqlite`. 데카트론과 약국 table이 같은 file에 들어간다. git에는 넣지 않는다 |
+| 정의 | `src/duoc_hoi/decathlon/scrape.py`의 `SCHEMA`. 약국은 `src/duoc_hoi/pharmacy/scrape.py`의 `SCHEMA` |
+| 생성 | `store()`. 데카트론은 두 나라 수집을, 약국은 모든 소스 수집을 모두 마친 뒤에만 불린다 |
 | View | 실행마다 지우고 다시 만든다 |
-| 행 | 실행마다 `product`, `product_image`, `product_review`, `catalog`를 교체하고, `fx_rate`는 KST `rate_date` 기준으로 갱신해 이전 날짜 이력을 유지한다 |
+| 행 | 실행마다 `product`, `product_image`, `product_review`, `catalog`를 교체하고, `fx_rate`는 KST `rate_date` 기준으로 갱신해 이전 날짜 이력을 유지한다. 약국 수집은 `pharmacy_pair`, `pharmacy_product`를 같은 실행에서 한 번에 교체한다 |
 
 ## 구조
 
@@ -46,7 +53,7 @@ graph TD
   K --> T
 ```
 
-테이블은 5개이고 비교 view는 3개다.[^schema-ddl]
+테이블은 7개이고 비교 view는 4개다.[^schema-ddl][^pharmacy-ddl]
 
 | 이름 | 종류 | 내용 |
 | :--- | :--- | :--- |
@@ -58,6 +65,9 @@ graph TD
 | `price_comparison` | view | 같은 제품의 두 나라 가격 |
 | `worth_buying` | view | 베트남에서 10% 이상 싼 제품 |
 | `korea_absent` | view | 한국 사이트에는 없는 제품 |
+| `pharmacy_product` | table | 한국 약국 2곳과 Long Châu의 약국 제품 |
+| `pharmacy_pair` | table | 사람이 짝지은 한국·베트남 제품 페어 |
+| `pharmacy_compare` | view | 페어별 두 나라 가격과 단량 가격 |
 
 ## product
 
@@ -174,6 +184,57 @@ Index 3개:
 - `idx_catalog_deals (vn_kr_ratio ASC, model_id) WHERE vn_kr_ratio IS NOT NULL` — 구매 추천 탭 비율 범위 검색·정렬
 - `idx_catalog_vietnam (brand, vn_name, model_id) WHERE is_korea_absent = 1` — 한국 미판매 탭 정렬
 
+## pharmacy_product
+
+한국 약국·온라인 몰(발키리, 하나약국, 메딕10)과 베트남 체인(Long Châu, 팜시티)에서 모은 제품이다. 기본 키는 `id`고 `(source, external_id)` 조합은 유일하다.
+
+| Column | Type | 내용 |
+| :--- | :--- | :--- |
+| `id` | INTEGER | 1부터 순서대로 붙는 번호. `pharmacy_pair`가 참조한다 |
+| `source` | TEXT | 수집 사이트. `barkiri`(발키리), `hanamedi`(하나약국), `medic10`(메딕10), `longchau`(Long Châu), `pharmacity`(팜시티) 중 하나 |
+| `external_id` | TEXT | 사이트가 부여한 제품 ID |
+| `name` | TEXT | 제품명. 현지 언어 |
+| `brand` | TEXT | 브랜드 |
+| `price` | REAL | 판매가. 현지 통화. 발키리는 판매 약국 중 최저가 |
+| `price_high` | REAL | 판매 약국이 여러 곳일 때의 최고가. 발키리만 값이 있고 나머지 사이트는 NULL |
+| `unit` | TEXT | 용량 표기. 발키리와 하나약국은 `60정`처럼 정리한 값, Long Châu는 사이트의 규격 표기 |
+| `amount` | REAL | 총량 수치. `30정+30정`처럼 나뉜 표기는 더한다 |
+| `amount_unit` | TEXT | `amount`의 단위 |
+| `category` | TEXT | 사이트가 부여한 분류. `pharmacy_pair`의 `category`와 같지 않을 수 있다 |
+| `url` | TEXT | 제품 페이지 주소 |
+| `image_url` | TEXT | 제품 이미지 URL |
+| `scraped_at` | TEXT | 수집한 시각. ISO 8601 |
+
+## pharmacy_pair
+
+같은 제품이라고 사람이 짝지은 한국·베트남 짝이다. 두 사이트에 공유되는 key가 없어서 짓는 일은 사람이 하고, 그 결과가 `src/duoc_hoi/pharmacy/pairs.py`의 `PAIRS`다. 기본 키는 `pair_id`다.
+
+| Column | Type | 내용 |
+| :--- | :--- | :--- |
+| `pair_id` | TEXT | 페어 ID. 기본 키 |
+| `category` | TEXT | 분류. `ed`(ED약) 또는 `skin`(피부·상처) |
+| `note` | TEXT | 무엇과 무엇을 비교하는지 적은 메모 |
+| `kr_product_id` | INTEGER | 한국 쪽 `pharmacy_product.id`. 짝이 없으면 NULL |
+| `vn_product_id` | INTEGER | 베트남 쪽 `pharmacy_product.id`. 짝이 없으면 NULL |
+| `matched` | INTEGER | 양쪽 짝이 모두 있으면 1, 아니면 0 |
+
+## pharmacy_compare
+
+페어마다 한국 제품과 베트남 제품을 나란히 놓은 view다. 한쪽이 없어도 한 행으로 남고 없는 쪽의 값은 NULL이다. 환산과 등급 규칙은 `worth_buying`과 같되, 양쪽 단량 가격이 있으면 싼 비율과 등급을 단량 가격으로 잰다. 어느 기준인지 `basis`에 남는다.
+
+| Column | 내용 |
+| :--- | :--- |
+| `pair_id`, `category`, `note` | `pharmacy_pair`의 값 |
+| `in_kr`, `in_vn` | 한국 제품, 베트남 제품이 각각 연결돼 있으면 1, 없으면 0 |
+| `kr_name`, `kr_price`, `kr_url`, `kr_amount`, `kr_amount_unit` | 한국 제품의 제품명, 판매가, 제품 페이지 주소, 총량 수치, 단위 |
+| `vn_name`, `vn_price`, `vn_url`, `vn_amount`, `vn_amount_unit` | 베트남 제품의 같은 항목 |
+| `vn_price_krw` | 베트남 판매가를 원화로 환산한 값. 베트남 제품이 없으면 NULL |
+| `cheaper_pct` | 양쪽이 있을 때 `(한국 가격 - 베트남 환산가) ÷ 한국 가격 × 100`. 기준은 `basis`가 `unit`이면 단량 가격, `total`이면 총가격. 소수 첫째 자리에서 반올림 |
+| `grade` | 10% 이상 싼 페어의 등급. 10%마다 1씩 오르고 5가 최대다. 한국 가격이 베트남 환산가의 10배를 넘으면 값이 없다 |
+| `kr_unit_price` | 한국 제품의 단량 가격 `kr_price ÷ kr_amount`. 양쪽 총량 수치가 있고 단위가 같을 때만 있다 |
+| `vn_unit_price_krw` | 베트남 제품의 단량 가격 `vn_price_krw ÷ vn_amount`. 조건은 `kr_unit_price`와 같다 |
+| `basis` | `cheaper_pct`와 `grade`의 기준. 양쪽 단량 가격이 있으면 `unit`, 아니면 `total` |
+
 ## 계산 규칙
 
 | 값 | 계산 |
@@ -196,3 +257,5 @@ Index 3개:
 - `korea_absent`: `price_comparison` 중 `in_vn`이 1이고 `in_kr`이 0이고 `vn_availability`가 `Unavailable`이 아닌 행
 
 [^schema-ddl]: decathlon SCHEMA 상수 (src/duoc_hoi/decathlon/scrape.py)
+
+[^pharmacy-ddl]: pharmacy SCHEMA 상수 (src/duoc_hoi/pharmacy/scrape.py)
